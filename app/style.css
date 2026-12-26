@@ -131,7 +131,7 @@ body.micro #micro { display: block; left: 10px; right: 10px; bottom: calc(10px +
 #modes button { pointer-events: auto; }
 #modes button { font-size: 13px; padding: 6px 12px; border-radius: 999px; background: rgba(16,26,42,0.85); }
 #modes button.on { background: var(--accent); }
-body.micro #modes, body.micro #mlab, body.micro #olab, body.micro #blab, body.micro #insp { display: none !important; }
+body.micro #modes, body.micro #mlab, body.micro #olab, body.micro #blab, body.micro #insp, body.micro #mvlab { display: none !important; }
 #mlab { left: 10px; right: 10px; bottom: calc(112px + var(--safe-b)); padding: 12px 14px; }
 .rowl { color: var(--dim); font-size: 12px; }
 .chk { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
@@ -170,3 +170,32 @@ button:disabled { opacity: 0.5; }
 #iName { color: var(--accent2); }
 @media (min-width: 800px) { #insp { left: 16px; right: auto; width: 380px; bottom: 16px; } }
 @media (max-height: 480px) { #insp { left: 10px; right: auto; width: 46vw; bottom: calc(10px + var(--safe-b)); } }
+
+/* movement lab */
+#mvlab { left: 10px; right: 10px; bottom: calc(112px + var(--safe-b)); padding: 12px 14px; }
+#mvJoints button { padding: 8px 2px; }
+#mvJoints { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#mvJoints button { font-size: 13px; }
+#mvJoints button.on { background: var(--accent); }
+#mvTitle { font-weight: 700; margin: 10px 0 6px; }
+.mvr { display: grid; grid-template-columns: 12px 78px 1fr; gap: 8px; align-items: baseline; font-size: 13px; color: #cfd8e6; margin: 3px 0; }
+.mvr i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+.mvr b { font-weight: 600; color: #fff; }
+@media (min-width: 800px) { #mvlab { left: 16px; right: auto; width: 400px; bottom: 16px; } }
+@media (max-height: 480px) { #mvlab { left: 10px; right: auto; width: 46vw; bottom: calc(10px + var(--safe-b)); } }
+
+/* the layer slider can be tucked away and pulled back up */
+#peelRow { align-items: center; gap: 10px; }
+#peelHelp { margin-left: auto; }
+#peelToggle { font-size: 12px; padding: 5px 12px; border-radius: 999px; min-height: 30px; }
+body.peelmin #peelRange, body.peelmin #ticks, body.peelmin #peelHelp { display: none; }
+body.peelmin #peel { left: auto; right: 10px; width: auto; transform: none; padding: 6px 8px 6px 14px; border-radius: 999px; }
+body.peelmin #sheet, body.peelmin #cut, body.peelmin #mlab, body.peelmin #olab, body.peelmin #blab, body.peelmin #insp, body.peelmin #mvlab { bottom: calc(62px + var(--safe-b)); }
+@media (min-width: 800px) { body.peelmin #mvlab { bottom: 16px; } }
+@media (max-height: 480px) { body.peelmin #sheet, body.peelmin #cut, body.peelmin #mlab, body.peelmin #olab, body.peelmin #blab, body.peelmin #insp, body.peelmin #mvlab { bottom: calc(10px + var(--safe-b)); } }
+
+#mvRow { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+#mvRow input { flex: 1; margin: 0; }
+#mvPlay { min-width: 74px; }
+#iWorkText { color: #cfd8e6; font-size: 13px; margin-top: 8px; }
+#insp { max-height: 52vh; overflow-y: auto; }

@@ -27,6 +27,7 @@
   <button id="bSex">Male body</button>
   <button id="bFlow">Blood flow</button>
   <button id="bMuscle">Muscle lab</button>
+  <button id="bMove">Movements</button>
   <button id="bOrgans">Organ lab</button>
   <button id="bBones">Bones</button>
   <button id="bBack" class="hidden on">Put back what I removed</button>
@@ -107,11 +108,23 @@
   <div id="oChips"></div>
 </div>
 
+<div id="mvlab" class="panel hidden">
+  <div class="ph"><span>Movements</span><button class="x" id="mvClose">×</button></div>
+  <div id="mvJoints" class="row2"><button data-k="elbow">Elbow</button><button data-k="knee">Knee</button><button data-k="hip">Hip</button><button data-k="shoulder">Shoulder</button><button data-k="eyeh">Eye sideways</button><button data-k="eyev">Eye up, down</button></div>
+  <div id="mvRow"><input id="mvAng" type="range" min="0" max="100" value="0" aria-label="Move the joint"><button id="mvPlay">Play</button></div>
+  <div id="mvTitle"></div>
+  <div class="mvr"><i style="background:#ff3a22"></i><b>Pulling</b><span id="mvWork"></span></div>
+  <div class="mvr"><i style="background:#2f7dff"></i><b>Letting go</b><span id="mvRest"></span></div>
+  <div class="mvr" id="mvLigRow"><i style="background:#ffc93a"></i><b>Ligaments</b><span id="mvLig"></span></div>
+</div>
+
 <div id="insp" class="panel hidden">
   <div class="ph"><span>Inspecting: <span id="iName"></span></span></div>
   <div class="rowl">Cut it open</div>
   <input id="cutT" type="range" min="0" max="100" value="0" aria-label="Cut it open">
   <div class="row2"><button id="iBack" class="deep">Back to the body</button><button id="iRemove">Remove from body</button></div>
+  <button id="iWork" class="wide deep hidden" style="margin-top:6px">Watch it work</button>
+  <div id="iWorkText" class="tip hidden"></div>
   <button id="iDeep" class="wide" style="margin-top:6px">Go deeper: tissue and cells</button>
   <div class="tip">Drag to turn it, pinch to zoom. Slide to cut it open from the side facing you.</div>
 </div>
@@ -120,6 +133,7 @@
   <div id="peelRow">
     <span id="peelLabel">Skin</span>
     <span id="peelHelp">slide to peel layers</span>
+    <button id="peelToggle" aria-expanded="true">Hide</button>
   </div>
   <input id="peelRange" type="range" min="0" max="500" value="0" aria-label="Peel layers">
   <div id="ticks"></div>
