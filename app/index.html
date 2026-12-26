@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a111c">
+<title>Body Explorer</title>
+<meta name="claude:search" content="Body Explorer is an interactive 3D model of the whole human body. You turn and zoom the body, slide to peel it layer by layer from skin through fascia, muscles, vessels, nerves and organs down to the skeleton, tap any part to read what it is, search for a part by name, and cut the body open to see inside. Dark background with a realistic coloured anatomy model. Also known as a 3D anatomy atlas or anatomy viewer.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="top">
+  <div id="brand">Body Explorer</div>
+  <div id="tools">
+    <button id="mBack" class="tb">‹ Back to body</button>
+    <button id="bSearch" class="tb">Search</button>
+    <button id="bSystems" class="tb">Systems</button>
+    <button id="bCut" class="tb">Cut</button>
+    <button id="bReset" class="tb">Reset</button>
+  </div>
+</div>
+
+<div id="modes">
+  <button id="bSex">Male body</button>
+  <button id="bFlow">Blood flow</button>
+  <button id="bMuscle">Muscle lab</button>
+  <button id="bOrgans">Organ lab</button>
+  <button id="bBones">Bones</button>
+  <button id="bBack" class="hidden on">Put back what I removed</button>
+</div>
+
+<div id="hint">Drag to turn · pinch to zoom · tap a part</div>
+
+<div id="sheet" class="panel hidden">
+  <div id="sheetHead">
+    <div>
+      <div id="pName"></div>
+      <div id="pSub"></div>
+    </div>
+    <button id="bClose" class="x" aria-label="Close">×</button>
+  </div>
+  <div id="pActions">
+    <button id="aFocus">Zoom to</button>
+    <button id="aIsolate">Inspect alone</button>
+    <button id="aXray">X-ray</button>
+    <button id="aHide">Remove</button>
+  </div>
+  <button id="aDeeper" class="wide deep">Go deeper: zoom inside this part</button>
+  <div id="pExtra"></div>
+  <div id="pTags"></div>
+  <div id="pDef"></div>
+</div>
+
+<div id="systems" class="panel side hidden">
+  <div class="ph"><span>Systems</span><button class="x" data-close="systems">×</button></div>
+  <div id="sysList"></div>
+  <button id="bShowAll" class="wide">Show everything again</button>
+  <div id="credits">
+    3D models and labels: <b>Z-Anatomy</b>, the libre 3D atlas of anatomy (CC BY-SA 4.0), built on BodyParts3D
+    (© The Database Center for Life Science, CC BY-SA 2.1 Japan). Descriptions draw on Wikipedia (CC BY-SA).
+    Female organs, breasts and female body surface: HuBMAP Human Reference Atlas 3D Reference Object Library, from the Visible Human Project (CC BY 4.0), resized here to fit this body. This app's model data is shared under the same licences. For learning only, not medical advice.
+  </div>
+</div>
+
+<div id="search" class="panel side hidden">
+  <div class="ph"><span>Find a part</span><button class="x" data-close="search">×</button></div>
+  <input id="q" type="search" placeholder="e.g. femur, liver, biceps" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div id="results"></div>
+</div>
+
+<div id="cut" class="panel hidden">
+  <div class="ph"><span>Cut the body open</span><button class="x" data-close="cut">×</button></div>
+  <div id="cutAxes">
+    <button data-axis="z" class="on">Front to back</button>
+    <button data-axis="x">Side to side</button>
+    <button data-axis="y">Top down</button>
+  </div>
+  <input id="cutPos" type="range" min="0" max="1000" value="0">
+  <button id="cutOff" class="wide">Close the cut</button>
+</div>
+
+<div id="mlab" class="panel hidden">
+  <div class="ph"><span>Muscle lab</span><button class="x" data-close="mlab">×</button></div>
+  <div class="rowl">Pull the muscles apart</div>
+  <input id="exRange" type="range" min="0" max="100" value="0" aria-label="Pull the muscles apart">
+  <label class="chk"><input id="actChk" type="checkbox"> Colour each muscle by what it does</label>
+  <div id="legend" class="hidden"></div>
+  <div class="tip">Tap any muscle to see what it does, which nerve controls it and where it attaches.</div>
+</div>
+
+<div id="blab" class="panel hidden">
+  <div class="ph"><span>Bones</span><button class="x" data-close="blab">×</button></div>
+  <button id="bBonesT" class="wide">Hide the bones</button>
+  <div class="rowl" style="margin-top:10px">Pull the skeleton apart</div>
+  <input id="boneRange" type="range" min="0" max="100" value="0" aria-label="Pull the skeleton apart">
+  <div class="tip">To move one bone, or any other part, tap it and choose "Pull this part out of the way". It stays visible beside the body so you can see what lies underneath.</div>
+</div>
+
+<div id="olab" class="panel hidden">
+  <div class="ph"><span>Organ lab</span><button class="x" data-close="olab">×</button></div>
+  <div id="oNow" class="tip"></div>
+  <button id="oNext" class="wide deep">Take out next organ</button>
+  <div class="row2"><button id="oBack">Put one back</button><button id="oAll">Put all back</button></div>
+  <div id="oChips"></div>
+</div>
+
+<div id="insp" class="panel hidden">
+  <div class="ph"><span>Inspecting: <span id="iName"></span></span></div>
+  <div class="rowl">Cut it open</div>
+  <input id="cutT" type="range" min="0" max="100" value="0" aria-label="Cut it open">
+  <div class="row2"><button id="iBack" class="deep">Back to the body</button><button id="iRemove">Remove from body</button></div>
+  <button id="iDeep" class="wide" style="margin-top:6px">Go deeper: tissue and cells</button>
+  <div class="tip">Drag to turn it, pinch to zoom. Slide to cut it open from the side facing you.</div>
+</div>
+
+<div id="peel">
+  <div id="peelRow">
+    <span id="peelLabel">Skin</span>
+    <span id="peelHelp">slide to peel layers</span>
+  </div>
+  <input id="peelRange" type="range" min="0" max="500" value="0" aria-label="Peel layers">
+  <div id="ticks"></div>
+</div>
+
+<div id="micro" class="panel">
+  <div id="mHead"><span id="mTitle"></span><span id="mScale"></span></div>
+  <div id="mFromRow">inside: <span id="mFrom"></span></div>
+  <div id="mChips"></div>
+  <div id="mName"></div>
+  <div id="mText"></div>
+  <div id="mNote">Simplified teaching model · tap a part · zoom in to go deeper, out to come back</div>
+</div>
+<div id="fade"></div>
+
+<div id="loading">
+  <div id="loadBox">
+    <div id="loadTitle">Body Explorer</div>
+    <div id="loadText">Loading…</div>
+    <div id="bar"><div id="barFill"></div></div>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

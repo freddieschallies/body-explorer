@@ -1,0 +1,1175 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Micro, kindFor } from './micro.js';
+import { Flow, ACTIONS, LEGEND, attachmentsFor, regionOf } from './extras.js';
+
+// ---------------------------------------------------------------- config
+const SYSTEMS = [
+  { key: 'skeleton',   label: 'Skeleton',            on: true },
+  { key: 'joints',     label: 'Joints & ligaments',  on: true },
+  { key: 'organs',     label: 'Organs',              on: true },
+  { key: 'cardio',     label: 'Heart & blood vessels', on: true },
+  { key: 'nervous',    label: 'Brain & nerves',      on: true },
+  { key: 'lymph',      label: 'Lymph nodes',         on: true },
+  { key: 'muscles',    label: 'Muscles',             on: true },
+  { key: 'skin',       label: 'Skin',                on: true },
+  { key: 'insertions', label: 'Muscle attachment points', on: false, lazy: true },
+  { key: 'female',     label: 'Female organs',        on: false, lazy: true, auto: true },
+  { key: 'fskin',      label: 'Female body surface',  on: false, lazy: true, auto: true },
+];
+const SYS = Object.fromEntries(SYSTEMS.map(s => [s.key, s]));
+// peel order, outside in. The last layer never peels away.
+const LAYERS = ['Skin', 'Fascia', 'Outer muscles', 'Deep muscles', 'Vessels & nerves', 'Organs', 'Skeleton'];
+const TICKS = ['Skin', 'Fascia', 'Outer', 'Deep', 'Vessels', 'Organs', 'Bone'];
+const LAST = LAYERS.length - 1;
+
+function layerOf(sys, tags) {
+  switch (sys) {
+    case 'skin': case 'fskin': return 0;
+    case 'female': return tags.includes('Breast') ? 1 : 5;
+    case 'muscles':
+      if (tags.includes('Fascia') || tags.includes('Fasciae')) return 1;
+      return tags.includes('Superficial muscles') ? 2 : 3;
+    case 'cardio': return tags.includes('Heart') ? 5 : 4;
+    case 'nervous': return (tags.includes('Central nervous system') || tags.includes('Brain')) ? 5 : 4;
+    case 'lymph': return 4;
+    case 'organs': return 5;
+    default: return LAST;
+  }
+}
+
+const MALE_ONLY = /testis|epididymis|ductus deferens|penis|prostate|seminal gland|ejaculatory|scrot|spermatic|cremaster|bulbospongiosus|ischiocavernosus/i;
+
+// ---------------------------------------------------------------- state
+const state = {
+  peel: 0,
+  sel: null,          // selected part
+  isolate: false,
+  xray: false,
+  cut: null,          // {axis, t}
+  flow: false,        // blood flow running
+  route: null,        // traced vessel path {ids:Set, r}
+  attach: null,       // muscle attachment points {o:Set, e:Set}
+  explode: 0,         // muscles pulled apart, 0..1
+  actions: false,     // colour muscles by action
+  inspect: null,      // the part or organ being looked at on its own
+  cutT: 0,            // how far it is cut open while inspecting, 0..1
+  sex: 'm',           // which version of the body is shown
+};
+const parts = new Map();          // id -> part
+const bySystem = {};              // key -> part[]
+const loaded = {};                // key -> true
+const defsCache = {};
+const bodyBox = new THREE.Box3();
+
+// ---------------------------------------------------------------- three setup
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene();
+{ // backdrop: lighter behind the head, fading to near black at the floor
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#16233a'); gr.addColorStop(0.55, '#0b1220'); gr.addColorStop(1, '#04070c');
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  scene.background = t;
+}
+const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 50);
+scene.add(camera);
+// soft studio lighting reflected in every surface, so tissue looks moist instead of flat
+const envTex = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = envTex;
+scene.environmentIntensity = 0.4;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4660, 0.45));
+// the main light stays put in the room and casts shadows, so parts shade each other and depth reads properly
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;            // only redrawn when something in the body changes
+const sun = new THREE.DirectionalLight(0xfff1e4, 2.3);
+sun.position.set(1.3, 2.9, 2.4); sun.target.position.set(0, 0.85, 0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -1.25, right: 1.25, top: 1.25, bottom: -1.25, near: 0.5, far: 7 });
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.006; sun.shadow.radius = 3.5;
+scene.add(sun, sun.target);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(1.7, 64), new THREE.ShadowMaterial({ opacity: 0.42 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const shadowDirty = () => { renderer.shadowMap.needsUpdate = true; };
+const key = new THREE.DirectionalLight(0xffffff, 0.75);
+key.position.set(0.6, 0.9, 1.4);
+camera.add(key);                                   // light follows the viewer
+const fill = new THREE.DirectionalLight(0x9bbcff, 0.6);
+fill.position.set(-1, 0.2, -0.6);
+camera.add(fill);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+controls.zoomToCursor = true;
+controls.minDistance = 0.004;
+controls.maxDistance = 9;
+controls.rotateSpeed = 0.8;
+controls.zoomSpeed = 1.3;
+
+const root = new THREE.Group();
+scene.add(root);
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+
+let needsRender = true;
+const invalidate = () => { needsRender = true; };
+controls.addEventListener('change', invalidate);
+
+// keep the subject clear of the bottom bar and the info sheet by shifting the picture up
+function viewShift() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (h < w * 1.05) return h > 480 ? 46 : 0;
+  if (document.body.classList.contains('micro')) return Math.round(h * 0.17);
+  const open = ['sheet', 'cut', 'mlab', 'olab', 'blab', 'insp'].some(k => !document.getElementById(k).classList.contains('hidden'));
+  return Math.round(open ? h * 0.2 : 48);
+}
+let shiftNow = 0, shiftGoal = 0, micro = null;
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  shiftGoal = viewShift();
+  shiftNow = shiftGoal;
+  camera.setViewOffset(w, h, 0, shiftNow, w, h);
+  camera.updateProjectionMatrix();
+  if (micro) micro.resize(w, h, shiftNow);
+  invalidate();
+}
+function layoutChanged() { shiftGoal = viewShift(); invalidate(); }
+window.addEventListener('resize', resize);
+
+const flow = new Flow(scene);
+let lastNow = 0, ride = null;
+const rideP = new THREE.Vector3();
+
+// camera fly-to
+let fly = null;
+function flyTo(target, dist, dir, ms = 650) {
+  const fromT = controls.target.clone(), fromP = camera.position.clone();
+  const d = (dir || camera.position.clone().sub(controls.target)).clone().normalize();
+  const toP = target.clone().add(d.multiplyScalar(dist));
+  fly = { t0: performance.now(), ms, fromT, fromP, toT: target.clone(), toP };
+  invalidate();
+}
+function fitBox(box, margin = 1.15) {
+  const s = box.getSize(new THREE.Vector3());
+  const v = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const h = Math.atan(Math.tan(v) * camera.aspect);
+  const halfW = Math.max(s.x, s.z) / 2, halfH = s.y / 2;
+  return Math.max(halfH / Math.tan(v), halfW / Math.tan(h)) * margin + Math.max(s.x, s.z) / 2;
+}
+function homeView(animated = true) {
+  const c = bodyBox.getCenter(new THREE.Vector3());
+  const s = bodyBox.getSize(new THREE.Vector3());
+  const portrait = camera.aspect < 1;
+  const dist = fitBox(bodyBox, portrait ? 1.34 : 1.42);
+  const dir = new THREE.Vector3(0.22, 0.04, 1);
+  if (animated) flyTo(c, dist, dir);
+  else { controls.target.copy(c); camera.position.copy(c).add(dir.normalize().multiplyScalar(dist)); controls.update(); }
+}
+
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (micro && micro.active) { micro.frame(); return; }
+  if (fly) {
+    const k = Math.min(1, (now - fly.t0) / fly.ms);
+    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    controls.target.lerpVectors(fly.fromT, fly.toT, e);
+    camera.position.lerpVectors(fly.fromP, fly.toP, e);
+    if (k >= 1) fly = null;
+    needsRender = true;
+  }
+  const dt = Math.min(0.05, (now - lastNow) / 1000) || 0; lastNow = now;
+  if (lifts.length) { stepLifts(now); needsRender = true; }
+  if (flow.active) {
+    flow.update(dt);
+    flow.mat.uniforms.scale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    needsRender = true;
+  }
+  if (ride && state.route) {       // follow one drop of blood along the traced path
+    ride.s += dt * 0.09;
+    flow.at(state.route.r.line, ride.s, rideP);
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    controls.target.lerp(rideP, 0.1);
+    camera.position.copy(controls.target).addScaledVector(dir, 0.2);
+  }
+  if (controls.update()) needsRender = true;
+  if (Math.abs(shiftGoal - shiftNow) > 0.5) {
+    shiftNow += (shiftGoal - shiftNow) * 0.22;
+    camera.setViewOffset(window.innerWidth, window.innerHeight, 0, shiftNow, window.innerWidth, window.innerHeight);
+    needsRender = true;
+  }
+  updateOpen();
+  if (!needsRender) return;
+  needsRender = false;
+  const dist = camera.position.distanceTo(controls.target);
+  camera.near = Math.max(0.0004, dist * 0.02);
+  camera.far = dist + 12;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+}
+
+// ---------------------------------------------------------------- muscle fibre grain
+// Each muscle gets a "fibre coordinate" per vertex: its position across (xy) and along (z) the muscle's long axis.
+// The shader draws fine streaks that are constant along that axis, so the grain runs the way the fibres do.
+const FIB_GLSL = `
+float eH;
+float fh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float fnz(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(fh(i), fh(i+vec2(1.,0.)), f.x), mix(fh(i+vec2(0.,1.)), fh(i+vec2(1.,1.)), f.x), f.y); }
+float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(mix(h3(i), h3(i+vec3(1,0,0)), f.x), mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+             mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x), mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y), f.z); }`;
+// what each kind of tissue looks like up close: colour mottling plus a fine relief that catches the light
+const SURF = {
+  skin: [`float mot = 0.6 * n3(p * 38.0) + 0.4 * n3(p * 9.0);
+        diffuseColor.rgb *= 0.92 + 0.13 * mot;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.1, 0.88, 0.84), 0.55 * smoothstep(0.5, 0.9, n3(p * 6.0 + 3.1)));
+        eH = (0.7 * n3(p * 1300.0) + 0.3 * n3(p * 420.0)) * (1.0 - smoothstep(0.00025, 0.0011, w));`, '0.00016'],
+  bone: [`float mot = 0.5 * n3(p * 70.0) + 0.5 * n3(p * 17.0);
+        diffuseColor.rgb *= mix(vec3(0.84, 0.77, 0.62), vec3(1.03, 1.02, 0.97), mot);
+        eH = (0.6 * n3(p * 900.0) + 0.4 * n3(p * 240.0)) * (1.0 - smoothstep(0.0004, 0.0016, w));`, '0.00026'],
+  organ: [`float mot = 0.55 * n3(p * 48.0) + 0.45 * n3(p * 150.0);
+        diffuseColor.rgb *= 0.86 + 0.24 * mot;
+        eH = (0.5 * n3(p * 430.0) + 0.5 * n3(p * 120.0)) * (1.0 - smoothstep(0.0008, 0.0035, w));`, '0.0006'],
+  soft: [`diffuseColor.rgb *= 0.9 + 0.18 * n3(p * 90.0);
+        eH = n3(p * 650.0) * (1.0 - smoothstep(0.0005, 0.002, w));`, '0.0002'],
+};
+function fibreize(m) {
+  const kind = m.userData.fibre, surf = m.userData.surf;
+  if (!kind && !surf) return m;
+  m.envMapIntensity = 1;
+  let colour, bump;
+  if (kind) {
+    const freq = kind === 1 ? '820.0' : '1500.0', lo = kind === 1 ? '0.62' : '0.84', amp = kind === 1 ? '0.72' : '0.3';
+    colour = `vec2 q = vFib.xy * ${freq} + 0.5 * fnz(vec2(vFib.z * 55.0, vFib.x * 8.0));
+        float fw = max(fwidth(q.x), fwidth(q.y));
+        float n = 0.55 * fnz(q) + 0.3 * fnz(q * 2.7 + 5.3) + 0.15 * fnz(q * 0.23 + 1.7);
+        float fade = 1.0 - smoothstep(0.35, 1.3, fw);
+        diffuseColor.rgb *= mix(1.0, ${lo} + ${amp} * n, fade);
+        vec2 q2 = vFib.xy * 190.0 + 0.4 * fnz(vec2(vFib.z * 14.0, vFib.y * 5.0));
+        float w2 = max(fwidth(q2.x), fwidth(q2.y)), n2 = fnz(q2), fade2 = 1.0 - smoothstep(0.35, 1.3, w2);
+        diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * n2, fade2);
+        diffuseColor.rgb *= 0.93 + 0.14 * n3(p * 30.0);
+        eH = n * fade * 0.5 + n2 * fade2;`;
+    bump = kind === 1 ? '0.0007' : '0.0004';
+  } else [colour, bump] = SURF[surf];
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 fib;\nvarying vec3 vFib;\nvarying vec3 vWPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFib = fib;\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFib;\nvarying vec3 vWPos;' + FIB_GLSL)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      { vec3 p = vWPos; float w = max(max(fwidth(p.x), fwidth(p.y)), fwidth(p.z));
+        ${colour} }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+        vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+        float det = dot(sx, r1) * faceDirection;
+        vec3 g = sign(det) * (dFdx(eH) * r1 + dFdy(eH) * r2);
+        normal = normalize(abs(det) * normal - ${bump} * g); }`);
+    // skin: light scatters under the surface, which shows as a warm glow where it turns away from you
+    if (surf === 'skin') sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
+      `outgoingLight += diffuseColor.rgb * vec3(0.55, 0.2, 0.14) * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5) * 0.4;
+      #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'enh' + (kind || 0) + (surf || '');
+  return m;
+}
+function addFibreCoords(mesh) {
+  const geo = mesh.geometry;
+  if (geo.attributes.fib) return;
+  const pos = geo.attributes.position, n = pos.count, v = new THREE.Vector3(), P = new Float32Array(n * 3);
+  let mx = 0, my = 0, mz = 0;
+  for (let i = 0; i < n; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; mx += v.x; my += v.y; mz += v.z; }
+  mx /= n; my /= n; mz /= n;
+  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+  for (let i = 0; i < n; i++) { const x = P[i * 3] - mx, y = P[i * 3 + 1] - my, z = P[i * 3 + 2] - mz; xx += x * x; xy += x * y; xz += x * z; yy += y * y; yz += y * z; zz += z * z; }
+  // longest direction of the muscle = dominant eigenvector, by power iteration
+  let a = new THREE.Vector3(0.3, 1, 0.2).normalize();
+  for (let k = 0; k < 24; k++) a.set(xx * a.x + xy * a.y + xz * a.z, xy * a.x + yy * a.y + yz * a.z, xz * a.x + yz * a.y + zz * a.z).normalize();
+  const u = new THREE.Vector3(1, 0, 0); if (Math.abs(a.x) > 0.8) u.set(0, 0, 1);
+  u.addScaledVector(a, -u.dot(a)).normalize();
+  const w = new THREE.Vector3().crossVectors(a, u), F = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const x = P[i * 3] - mx, y = P[i * 3 + 1] - my, z = P[i * 3 + 2] - mz; F[i * 3] = x * u.x + y * u.y + z * u.z; F[i * 3 + 1] = x * w.x + y * w.y + z * w.z; F[i * 3 + 2] = x * a.x + y * a.y + z * a.z; }
+  geo.setAttribute('fib', new THREE.BufferAttribute(F, 3));
+}
+
+// ---------------------------------------------------------------- materials
+const layerMats = new Map();       // `${layer}|${uuid}` -> material
+const hiMats = new Map();
+function layerMat(layer, base) {
+  const k = layer + '|' + base.uuid;
+  let m = layerMats.get(k);
+  if (!m) {
+    m = fibreize(base.clone());
+    m.userData.layer = layer;
+    m.userData.glass = !!base.userData.glass;
+    m.userData.baseSide = base.side;
+    layerMats.set(k, m);
+  }
+  return m;
+}
+function hiMat(base) {
+  let m = hiMats.get(base.uuid);
+  if (!m) {
+    m = fibreize(base.clone());
+    m.emissive = new THREE.Color(0x2f7bff);
+    m.emissiveIntensity = 0.3;
+    // sits in the transparent queue so it draws after any ghosted layers and stays readable
+    m.transparent = true; m.opacity = 1; m.depthWrite = true;
+    m.userData.baseSide = base.side;
+    hiMats.set(base.uuid, m);
+  }
+  return m;
+}
+const SKIN = new THREE.Color(0xcf9a7c), MEAT = new THREE.Color(0x8f241c);
+function prepMaterial(m, sys) {
+  m.metalness = 0;
+  m.roughness = { muscles: 0.4, organs: 0.27, female: 0.3, cardio: 0.3, nervous: 0.42, lymph: 0.36, joints: 0.46, skeleton: 0.68, insertions: 0.5 }[sys] || 0.6;
+  m.userData.surf = { skin: 'skin', fskin: 'skin', skeleton: 'bone', organs: 'organ', female: 'organ', lymph: 'organ' }[sys] || 'soft';
+  if (sys === 'muscles') {
+    if (ACTIONS[m.name] || /muscle|diaphragm|superficial/i.test(m.name)) { m.userData.fibre = 1; m.color.lerp(MEAT, 0.42); }      // muscle belly
+    else if (/tendon|ligament|fascia/i.test(m.name)) { m.userData.fibre = 2; m.roughness = 0.34; }   // tendon: finer, paler grain
+  }
+  if (sys === 'skin' || sys === 'fskin') {
+    const lum = m.color.r * 0.3 + m.color.g * 0.6 + m.color.b * 0.1;
+    if (lum < 0.15 || /black|hair/i.test(m.name)) { m.color.set(0x2b1e15); m.roughness = 0.5; m.userData.surf = 'soft'; }      // hair, brows, lashes
+    else if (/nail/i.test(m.name)) { m.color.lerp(SKIN, 0.3); m.roughness = 0.32; m.userData.surf = 'soft'; }
+    else if (/skin-in/i.test(m.name)) { m.color.lerp(SKIN, 0.35); m.roughness = 0.4; }
+    else { m.color.lerp(SKIN, 0.9); m.roughness = 0.58; }
+  }
+  return m;
+}
+
+function layerOpacity(layer) {
+  if (layer >= LAST) return 1;
+  const p = state.peel;
+  if (p <= layer) return 1;
+  if (p >= layer + 1) return 0;
+  return 1 - (p - layer);
+}
+
+const actMats = {}, ghostMats = new Map();
+function actMat(p) { const c = p.act[1]; if (!actMats[c]) { const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: 0 }); m.userData.fibre = 1; actMats[c] = fibreize(m); } return actMats[c]; }
+function ghostMat(base) {
+  let m = ghostMats.get(base.uuid);
+  if (!m) { m = fibreize(base.clone()); m.transparent = true; m.opacity = 0.3; m.depthWrite = false; ghostMats.set(base.uuid, m); }
+  return m;
+}
+const ATT = {
+  o: new THREE.MeshStandardMaterial({ color: 0xff5a4a, emissive: 0x7a1c10, roughness: 0.5, side: THREE.DoubleSide }),
+  e: new THREE.MeshStandardMaterial({ color: 0x4da3ff, emissive: 0x0f3a7a, roughness: 0.5, side: THREE.DoubleSide }),
+};
+
+// one place that turns state into what is drawn
+function apply() {
+  const cutting = !!state.cut;
+  const flowOn = state.flow || !!state.route, att = state.attach, insp = state.inspect;
+  // x-ray: the chosen part solid, with only a faint skin outline and skeleton left for context
+  const xr = state.xray && !!state.sel && !flowOn && !att;
+  let op;
+  if (flowOn) op = LAYERS.map((_, i) => (i === 0 ? 0.06 : i === LAST ? 0.2 : i === 4 || i === 5 ? (state.route ? 0.14 : 0.42) : 0));
+  else if (att) op = LAYERS.map((_, i) => (i === 0 ? 0.06 : i === LAST ? 1 : 0));
+  else if (xr) op = LAYERS.map((_, i) => (i === 0 ? 0.09 : i === LAST ? 0.28 : 0));
+  else op = LAYERS.map((_, i) => layerOpacity(i));
+  for (const m of layerMats.values()) {
+    const o = op[m.userData.layer] * (m.userData.glass ? 0.16 : 1);
+    m.opacity = o;
+    m.transparent = o < 0.999;
+    m.depthWrite = o > 0.55;
+    m.side = cutting ? THREE.DoubleSide : m.userData.baseSide;
+    m.clippingPlanes = cutting ? [cutPlane] : null;
+  }
+  for (const m of layerMats.values()) m.clipShadows = cutting;
+  shadowDirty();
+  for (const m of hiMats.values()) {
+    m.side = cutting ? THREE.DoubleSide : m.userData.baseSide;
+    m.clippingPlanes = cutting ? [cutPlane] : null;
+  }
+  // while the skin is solid nothing underneath can be seen, so don't draw it
+  const fem = state.sex === 'f', skinSys = fem ? 'fskin' : 'skin';
+  let skinSolid = op[0] > 0.999 && SYS[skinSys].on && loaded[skinSys] === true && !cutting && !(state.sel && (state.xray || state.isolate));
+  if (skinSolid) for (const p of bySystem[skinSys]) if (p.hidden) { skinSolid = false; break; }
+  for (const p of parts.values()) {
+    if (!p.meshes.length) continue;
+    const isSel = p === state.sel;
+    const onRoute = !!state.route && state.route.ids.has(p.id);
+    const ak = att ? (att.o.has(p) ? 'o' : att.e.has(p) ? 'e' : null) : null;
+    let vis = SYS[p.sys].on && !p.hidden && op[p.layer] > 0.02;
+    if (fem ? p.maleOnly || p.sys === 'skin' : p.sys === 'female' || p.sys === 'fskin') vis = false;
+    if (skinSolid && p.layer > 0 && !p.surface) vis = false;
+    if ((xr || att) && p.layer === LAST && p.sys !== 'skeleton') vis = false;
+    if (flowOn && (p.layer === LAST ? p.sys !== 'skeleton' : p.layer > 0 && p.sys !== 'cardio')) vis = false;
+    if (state.isolate && state.sel && !flowOn && !att) vis = isSel;
+    const pulled = (p.grp && p.grp.out) || (p.solo && p.solo.out);
+    if (isSel || onRoute || ak || pulled) vis = true;
+    const inOpen = !!insp && insp.set.has(p);
+    if (insp) vis = inOpen;
+    for (const mesh of p.meshes) {
+      const base = state.actions && p.act ? actMat(p) : mesh.userData.base;
+      mesh.visible = vis;
+      mesh.material = inOpen ? (state.cutT > 0 ? openMat(base) : layerMat(LAST, base)) : ak ? ATT[ak] : att && isSel ? ghostMat(base) : isSel || onRoute ? hiMat(base) : layerMat(pulled ? LAST : p.layer, base);
+      mesh.renderOrder = isSel || onRoute || ak ? 10 : 0;
+      mesh.castShadow = vis && (inOpen || isSel || onRoute || !!ak || pulled || op[p.layer] > 0.6) && !(att && isSel);
+    }
+  }
+  invalidate();
+}
+
+// ---------------------------------------------------------------- loading
+const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+const $ = id => document.getElementById(id);
+
+function setLoad(text, frac) {
+  $('loadText').textContent = text;
+  $('barFill').style.width = Math.round(frac * 100) + '%';
+}
+
+const loading = {};
+function loadSystem(key) {
+  if (!loading[key]) loading[key] = loadSystemNow(key);
+  return loading[key];
+}
+async function loadSystemNow(key) {
+  loaded[key] = 'loading';
+  const gltf = await loader.loadAsync(`models/${key}.glb`);
+  const matSeen = new Map();
+  let unknown = 0;
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return;
+    let n = o, part = null;
+    while (n && !part) { part = parts.get(n.userData && n.userData.name) || parts.get(n.name); n = n.parent; }
+    if (!part) { unknown++; o.visible = false; return; }
+    const mk = o.material.uuid + (part.glass ? 'g' : '');
+    let base = matSeen.get(mk);
+    if (!base) {
+      base = prepMaterial(part.glass ? o.material.clone() : o.material, key);
+      if (part.glass) { base.userData.glass = true; base.color.set(0xdfeeff); base.roughness = 0.1; }
+      matSeen.set(mk, base);
+    }
+    o.userData.base = base;
+    o.userData.part = part;
+    if (base.userData.fibre) addFibreCoords(o);
+    o.matrixAutoUpdate = false;
+    o.castShadow = true; o.receiveShadow = !part.surface;      // the eyes stay bright under the lids
+    part.meshes.push(o);
+  });
+  root.add(gltf.scene);
+  loaded[key] = true;
+  if (unknown) console.warn(key, 'meshes without a part record:', unknown);
+}
+
+async function boot(saved = {}) {
+  resize();
+  requestAnimationFrame(tick);
+  setLoad('Reading the part list…', 0.03);
+  const idx = await (await fetch('data/parts.json')).json();
+  for (const s of SYSTEMS) {
+    bySystem[s.key] = [];
+    for (const [id, name, side, tags, defSys, base, matName] of idx[s.key] || []) {
+      const p = { id, name, side, tags, defSys, base, maleOnly: MALE_ONLY.test(name), act: s.key === 'muscles' ? ACTIONS[matName] || null : null, sys: s.key, layer: layerOf(s.key, tags), meshes: [], hidden: false,
+        surface: s.key === 'nervous' && /^(Sclera|Iris|Cornea|Lens)\b/.test(name), glass: /^Cornea\b/.test(name) };
+      parts.set(id, p);
+      bySystem[s.key].push(p);
+    }
+  }
+  buildUI();
+  const first = SYSTEMS.filter(s => !s.lazy);
+  let done = 0;
+  for (const s of first) {
+    setLoad(`Loading ${s.label.toLowerCase()}…`, 0.05 + 0.95 * done / first.length);
+    await loadSystem(s.key);
+    done++;
+    if (s.key === 'skeleton') {
+      bodyBox.setFromObject(root);
+      homeView(false);
+    }
+    apply();
+  }
+  bodyBox.setFromObject(root);
+  floor.position.y = bodyBox.min.y - 0.002;
+  homeView(false);
+  apply();
+  initOrgans();
+  // put back where the viewer was if the page was reloaded under them
+  if (typeof saved.peel === 'number') setPeel(saved.peel);
+  if (saved.sel && parts.get(saved.sel)) select(parts.get(saved.sel));
+  setLoad('Ready', 1);
+  $('loading').classList.add('done');
+  setTimeout(() => $('hint').classList.add('gone'), 6000);
+  window.__ready = true;
+}
+
+// ---------------------------------------------------------------- picking
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function pick(x, y) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const list = [];
+  for (const p of parts.values()) {
+    if (!p.meshes.length || !p.meshes[0].visible) continue;
+    if (p !== state.sel && !(state.xray && state.sel) && layerOpacity(p.layer) < 0.35) continue;
+    for (const m of p.meshes) list.push(m);
+  }
+  const hits = ray.intersectObjects(list, false);
+  for (const h of hits) {
+    if (state.cut && cutPlane.distanceToPoint(h.point) < 0) continue;
+    return h.object.userData.part;
+  }
+  return null;
+}
+let down = null;
+canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, multi: false }; });
+canvas.addEventListener('pointermove', e => { if (down && e.pointerId !== down.id) down.multi = true; });
+canvas.addEventListener('pointerup', e => {
+  if (!down || down.multi || e.pointerId !== down.id) { down = null; return; }
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  const dt = performance.now() - down.t;
+  down = null;
+  if (moved > 7 || dt > 450) return;
+  if (micro && micro.active) { micro.tap(e.clientX, e.clientY); return; }
+  if (state.inspect) return;
+  const p = pick(e.clientX, e.clientY);
+  select(p);
+});
+
+// ---------------------------------------------------------------- selection + info sheet
+function partBox(p) {
+  const b = new THREE.Box3();
+  for (const m of p.meshes) b.expandByObject(m);
+  return b;
+}
+function focus(p) {
+  const b = partBox(p);
+  if (b.isEmpty()) return;
+  flyTo(b.getCenter(new THREE.Vector3()), Math.max(fitBox(b, camera.aspect < 1 ? 2.3 : 1.7), 0.02));
+}
+const SIDE = { L: 'left', R: 'right' };
+async function showDef(p) {
+  const el = $('pDef');
+  el.textContent = '';
+  if (!p.defSys) return;
+  try {
+    if (!defsCache[p.defSys]) defsCache[p.defSys] = fetch(`data/defs_${p.defSys}.json`).then(r => r.json());
+    const d = await defsCache[p.defSys];
+    if (state.sel === p) { renderDef(el, d[p.base] || ''); el.scrollTop = 0; }
+  } catch (e) { /* offline or missing: just show no text */ }
+}
+function renderDef(el, text) {
+  const out = [];
+  for (const block of text.split(/\n{2,}/)) {
+    const t = block.trim();
+    if (!t) continue;
+    const h = t.match(/^=+\s*(.*?)\s*=+$/);
+    const node = document.createElement(h ? 'h4' : 'p');
+    node.textContent = h ? h[1] : t;
+    out.push(node);
+  }
+  el.replaceChildren(...out);
+}
+function select(p, opts = {}) {
+  if (state.sel !== p) { clearRoute(); state.attach = null; }
+  if (!p) {
+    if (!state.sel) return;
+    state.sel = null; state.isolate = false; state.xray = false;
+    $('sheet').classList.add('hidden');
+    layoutChanged();
+    apply();
+    return;
+  }
+  if (state.sel !== p) { state.isolate = false; state.xray = false; }
+  state.sel = p;
+  p.hidden = false;
+  $('pName').textContent = p.name + (p.side ? ` (${SIDE[p.side]})` : '');
+  $('pSub').textContent = SYS[p.sys].label + ' · layer: ' + LAYERS[p.layer].toLowerCase();
+  const tags = p.tags.filter(t => !/^(Left|Right) /.test(t) && t !== p.name).slice(0, 6);
+  $('pTags').replaceChildren(...tags.map(t => Object.assign(document.createElement('span'), { textContent: t })));
+  $('aIsolate').classList.toggle('on', state.isolate);
+  $('aXray').classList.toggle('on', state.xray);
+  $('aDeeper').classList.toggle('hidden', !kindFor(p));
+  buildExtra(p);
+  $('sheet').classList.remove('hidden');
+  $('cut').classList.add('hidden');
+  $('hint').classList.add('gone');
+  layoutChanged();
+  showDef(p);
+  apply();
+  if (opts.focus) focus(p);
+}
+
+// make a part reachable: switch its system on, un-peel down to its layer, ghost everything else
+async function reveal(p) {
+  const s = SYS[p.sys];
+  await loadSystem(p.sys);
+  if (!s.on) { s.on = true; syncSystemsUI(); }
+  if (p.layer < LAST && state.peel > p.layer) setPeel(p.layer);
+  select(p);
+  state.xray = true; state.isolate = false;
+  refreshSheetButtons();
+  apply();
+  focus(p);
+}
+
+// ---------------------------------------------------------------- peel + cut
+function setPeel(v, fromUI) {
+  state.peel = Math.max(0, Math.min(LAST, v));
+  const i = Math.min(LAST, Math.floor(state.peel + 0.001));
+  $('peelLabel').textContent = LAYERS[i];
+  if (!fromUI) $('peelRange').value = Math.round(state.peel * 100);
+  apply();
+}
+function setCut(axis, t) {
+  if (axis == null) { state.cut = null; apply(); return; }
+  state.cut = { axis, t };
+  const min = bodyBox.min, max = bodyBox.max;
+  const pad = 0.01;
+  if (axis === 'z') { cutPlane.normal.set(0, 0, -1); cutPlane.constant = THREE.MathUtils.lerp(max.z + pad, min.z - pad, t); }
+  if (axis === 'x') { cutPlane.normal.set(-1, 0, 0); cutPlane.constant = THREE.MathUtils.lerp(max.x + pad, min.x - pad, t); }
+  if (axis === 'y') { cutPlane.normal.set(0, -1, 0); cutPlane.constant = THREE.MathUtils.lerp(max.y + pad, min.y - pad, t); }
+  apply();
+}
+
+// ---------------------------------------------------------------- blood flow, tracing, muscle breakdown
+async function setFlow(on) {
+  clearRoute(false);
+  state.flow = on;
+  $('bFlow').classList.toggle('on', on);
+  if (on) { await flow.load(); await loadSystem('cardio'); if (state.flow) flow.all(); } else flow.stop();
+  apply();
+}
+function clearRoute(restore = true) {
+  if (!state.route && !ride) return;
+  state.route = null; ride = null;
+  if (restore) { if (state.flow) flow.all(); else flow.stop(); }
+}
+async function trace(p) {
+  await flow.load();
+  const r = flow.route(p.id);
+  if (!r) { $('pExtra').replaceChildren(el('div', 'tip', 'No path data for this vessel yet.')); return; }
+  state.route = { ids: new Set(r.ids), r }; ride = null;
+  flow.showRoute(r);
+  const b = new THREE.Box3();
+  for (let i = 0; i < r.line.n; i++) b.expandByPoint(rideP.set(r.line.pts[i * 3], r.line.pts[i * 3 + 1], r.line.pts[i * 3 + 2]));
+  flyTo(b.getCenter(new THREE.Vector3()), Math.max(fitBox(b, camera.aspect < 1 ? 1.9 : 1.4), 0.15), new THREE.Vector3(0.25, 0.05, 1));
+  buildExtra(p);
+  apply();
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+function buildExtra(p) {
+  const box = $('pExtra'); box.replaceChildren();
+  const kv = (k, v) => { const d = el('div', 'kv'); d.append(el('b', '', k + ': '), v); return d; };
+  if (p.sys === 'muscles') {
+    if (p.act) box.append(kv('What it does', p.act[0]));
+    const nerves = p.tags.filter(t => /nerve|plexus/i.test(t)).slice(0, 3);
+    if (nerves.length) {
+      const span = el('span');
+      nerves.forEach((t, i) => {
+        const q = bySystem.nervous.find(n => n.name === t && (!p.side || !n.side || n.side === p.side)) || bySystem.nervous.find(n => n.name.startsWith(t.replace(/ \(.*\)$/, '')));
+        const a = el(q ? 'a' : 'span', '', t); if (q) a.addEventListener('click', () => reveal(q));
+        if (i) span.append(', '); span.append(a);
+      });
+      box.append(kv('Controlled by', span));
+    }
+    const b = el('button', 'wide deep' + (state.attach ? ' on' : ''), state.attach ? 'Hide attachment points' : 'Show where it attaches to bone');
+    b.addEventListener('click', async () => {
+      if (state.attach) state.attach = null;
+      else {
+        await loadSystem('insertions');
+        const a = attachmentsFor(p, bySystem.insertions);
+        state.attach = { o: new Set(a.o), e: new Set(a.e), none: !a.o.length && !a.e.length };
+        const bx = partBox(p);
+        for (const q of [...a.o, ...a.e]) bx.union(partBox(q));
+        flyTo(bx.getCenter(new THREE.Vector3()), Math.max(fitBox(bx, camera.aspect < 1 ? 2.2 : 1.6), 0.05));
+      }
+      buildExtra(p); apply();
+    });
+    box.append(b);
+    if (state.attach) box.append(el('div', 'tip', state.attach.none ? 'The atlas has no attachment points recorded for this muscle.' : 'Red marks where the muscle starts (its anchored end). Blue marks where it pulls. When the muscle shortens, the blue end moves towards the red end.'));
+  }
+  if (p.grp) {
+    const b = el('button', 'wide deep' + (p.grp.out ? ' on' : ''), p.grp.out ? 'Put it back in the body' : 'Lift this organ out');
+    b.addEventListener('click', () => lift(p.grp, !p.grp.out));
+    box.append(b);
+  } else {
+    const g = p.solo;
+    const b = el('button', 'wide deep' + (g && g.out ? ' on' : ''), g && g.out ? 'Put it back' : 'Pull this part out of the way');
+    b.addEventListener('click', () => { const sg = soloOf(p); lift(sg, !sg.out, false); });
+    box.append(b);
+  }
+  if (p.sys === 'cardio' && p.layer === 4) {
+    const on = !!state.route;
+    const b = el('button', 'wide deep' + (on ? ' on' : ''), on ? 'Stop tracing' : 'Trace the blood through this vessel');
+    b.addEventListener('click', () => { if (state.route) { clearRoute(); buildExtra(p); apply(); } else trace(p); });
+    box.append(b);
+    if (on) {
+      const r = state.route.r, crumbs = el('div', 'crumbs');
+      const names = [r.start, ...r.ids.map(id => parts.get(id)), r.end].filter(Boolean);
+      names.forEach((n, i) => {
+        if (i) crumbs.append(' \u2192 ');
+        if (typeof n === 'string') crumbs.append(el('b', '', n));
+        else { const a = el('a', n === p ? 'here' : '', n.name); a.addEventListener('click', () => { const q = n; select(q); trace(q); }); crumbs.append(a); }
+      });
+      box.append(crumbs);
+      box.append(el('div', 'tip', `${r.kind === 'a' || r.kind === 'pv' ? 'Oxygen-rich' : 'Oxygen-poor'} blood, ${r.kind === 'a' || r.kind === 'pa' ? 'travelling away from the heart' : 'on its way back to the heart'}. This path is about ${Math.round(r.line.len * 100)} cm long.`));
+      const rb = el('button', 'wide' + (ride ? ' on' : ''), ride ? 'Stop the ride' : 'Ride along with the blood');
+      rb.addEventListener('click', () => { ride = ride ? null : { s: 0 }; fly = null; buildExtra(p); });
+      box.append(rb);
+    }
+  }
+}
+let exReady = false; const regC = {};
+function prepExplode() {
+  const groups = {};
+  for (const p of bySystem.muscles) {
+    if (!p.meshes.length) continue;
+    p.c = partBox(p).getCenter(new THREE.Vector3()); p.reg = regionOf(p);
+    (groups[p.reg] || (groups[p.reg] = [])).push(p.c);
+    for (const m of p.meshes) { m.userData.m0 = m.matrix.clone(); m.userData.pw = m.parent.matrixWorld.clone(); m.userData.pwi = m.userData.pw.clone().invert(); }
+  }
+  for (const r in groups) { const c = new THREE.Vector3(); groups[r].forEach(v => c.add(v)); regC[r] = c.multiplyScalar(1 / groups[r].length); }
+  exReady = true;
+}
+// pull the muscles apart, each one away from the middle of its own limb
+function setExplode(k) {
+  if (!exReady) { if (k === 0) return; prepExplode(); }
+  state.explode = k;
+  const body = bodyBox.getCenter(new THREE.Vector3()), T = new THREE.Matrix4(), d = new THREE.Vector3();
+  for (const p of bySystem.muscles) {
+    if (!p.c) continue;
+    const rc = regC[p.reg];
+    d.set((p.c.x - rc.x) * 2.6 + (rc.x - body.x) * 0.9, (p.c.y - rc.y) * 0.45 + (rc.y - body.y) * 0.2, (p.c.z - rc.z) * 2.6 + (rc.z - body.z) * 0.9).multiplyScalar(k);
+    T.makeTranslation(d.x, d.y, d.z);
+    for (const m of p.meshes) { m.matrix.copy(m.userData.pwi).multiply(T).multiply(m.userData.pw).multiply(m.userData.m0); m.updateMatrixWorld(true); }
+  }
+  shadowDirty(); invalidate();
+}
+
+// ---------------------------------------------------------------- organ lab: lift organs out one at a time
+// in the order you would meet them working from the front of the body to the back
+const ORGAN_GROUPS = [
+  ['Fatty apron (omentum)', 'organs', /omentum/i],
+  ['Liver and gallbladder', 'organs', /liver|gallbladder|^bile duct/i],
+  ['Stomach', 'organs', /^stomach/i],
+  ['Small intestine', 'organs', /duodenum|jejunum|ileum/i],
+  ['Large intestine', 'organs', /colon$|appendix|taenia|mesocolon|rectum/i],
+  ['Pancreas', 'organs', /pancrea/i],
+  ['Spleen', 'lymph', /^spleen/i],
+  ['Kidneys and ureters', 'organs', /^kidney|renal pelvis|suprarenal|^ureter/i],
+  ['Bladder and urethra', 'organs', /urinary bladder|urethra|prostate|seminal|ejaculatory/i],
+  ['Chest lining (pleura)', 'organs', /^pleura/i],
+  ['Right lung', 'organs', /of right lung|^right .*bronch|intermediate bronchus|middle lobar/i],
+  ['Left lung', 'organs', /of left lung|^left .*bronch/i],
+  ['Heart', 'cardio', null],
+  ['Windpipe', 'organs', /^trachea|epiglottis/i],
+  ['Thyroid', 'organs', /thyroid/i],
+  ['Gullet and throat', 'organs', /oesophagus|pharynx/i],
+  ['Brain', 'nervous', null],
+  ['Reproductive organs', 'organs', /testis|epididymis|ductus deferens|penis/i],
+];
+const OG = [], lifts = [], liftT = new THREE.Matrix4(), outG = new Set();
+function moveMesh(m, T) {
+  if (!m.userData.m0) { m.userData.m0 = m.matrix.clone(); m.userData.pw = m.parent.matrixWorld.clone(); m.userData.pwi = m.userData.pw.clone().invert(); }
+  m.matrix.copy(m.userData.pwi).multiply(T).multiply(m.userData.pw).multiply(m.userData.m0);
+  m.updateMatrixWorld(true);
+}
+function initOrgans() {
+  if (OG.length) return;
+  for (const [label, sys, re] of ORGAN_GROUPS) {
+    const list = bySystem[sys].filter(p => p.meshes.length && !p.grp && (re ? re.test(p.name) : sys === 'cardio' ? p.tags.includes('Heart') : p.tags.includes('Brain')));
+    if (!list.length) continue;
+    const g = { label, parts: list, out: false, slot: -1, off: new THREE.Vector3(), box: new THREE.Box3() };
+    for (const p of list) { p.grp = g; p.layer = 5; g.box.union(partBox(p)); }
+    g.c = g.box.getCenter(new THREE.Vector3());
+    if (label === 'Reproductive organs') g.male = true;
+    OG.push(g);
+  }
+  femaleGroups();
+  renderChips();
+}
+const groups = () => OG.filter(g => (state.sex === 'f' ? !g.male : !g.female));
+function renderChips() {
+  $('oChips').replaceChildren(...groups().map(g => { const b = el('button', g.out ? 'on' : '', g.label); g.chip = b; b.addEventListener('click', () => lift(g, !g.out)); return b; }));
+}
+function femaleGroups() {
+  if (!OG.length || loaded.female !== true || OG.some(g => g.female)) return;
+  for (const [label, test] of [['Womb, ovaries and tubes', p => !p.tags.includes('Breast')], ['Breasts', p => p.tags.includes('Breast')]]) {
+    const list = bySystem.female.filter(p => p.meshes.length && test(p));
+    if (!list.length) continue;
+    const g = { label, parts: list, out: false, slot: -1, off: new THREE.Vector3(), box: new THREE.Box3(), female: true };
+    for (const p of list) { p.grp = g; g.box.union(partBox(p)); }
+    g.c = g.box.getCenter(new THREE.Vector3());
+    OG.push(g);
+  }
+}
+async function setSex(sex) {
+  if (sex === 'f') { await loadSystem('female'); await loadSystem('fskin'); SYS.female.on = SYS.fskin.on = true; }
+  state.sex = sex;
+  $('bSex').textContent = sex === 'f' ? 'Female body' : 'Male body';
+  $('bSex').classList.toggle('on', sex === 'f');
+  for (const g of [...outG]) if (sex === 'f' ? g.male : g.female) lift(g, false, false);
+  const sp = state.sel;
+  if (sp && (sex === 'f' ? sp.maleOnly || sp.sys === 'skin' : sp.sys === 'female' || sp.sys === 'fskin')) select(null);
+  femaleGroups();
+  if (OG.length) { renderChips(); organStatus(); }
+  apply();
+}
+// display spots beside the body: two sides, four rows, as many columns as needed
+function slotPos(i) {
+  const side = i % 2 ? 1 : -1, row = (i >> 1) % 4, col = i >> 3;
+  return new THREE.Vector3(side * (0.6 + 0.42 * col), 1.62 - row * 0.37, 0.12);
+}
+function setOffset(g, v) {
+  g.off.copy(v); liftT.makeTranslation(v.x, v.y, v.z);
+  for (const p of g.parts) for (const m of p.meshes) moveMesh(m, liftT);
+}
+function lift(g, out, look = true) {
+  if (g.out === out) return;
+  g.out = out;
+  if (out) { const used = new Set([...outG].map(x => x.slot)); let i = 0; while (used.has(i)) i++; g.slot = i; outG.add(g); } else outG.delete(g);
+  const to = out ? slotPos(g.slot).sub(g.c) : new THREE.Vector3();
+  for (let i = lifts.length - 1; i >= 0; i--) if (lifts[i].g === g) lifts.splice(i, 1);
+  lifts.push({ g, from: g.off.clone(), to, t0: performance.now() });
+  if (g.chip) g.chip.classList.toggle('on', out);
+  if (out && look) {
+    const b = g.box.clone().translate(to);
+    flyTo(b.getCenter(new THREE.Vector3()), Math.max(fitBox(b, camera.aspect < 1 ? 3.4 : 2.6), 0.3), new THREE.Vector3(to.x > 0 ? -0.25 : 0.25, 0.1, 1));
+  }
+  if (OG.length) organStatus();
+  if (state.sel && (state.sel.grp === g || state.sel.solo === g)) buildExtra(state.sel);
+  apply();
+}
+function stepLifts(now) {
+  for (let i = lifts.length - 1; i >= 0; i--) {
+    const a = lifts[i], k = Math.min(1, (now - a.t0) / 900), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    const v = a.from.clone().lerp(a.to, e); v.z += 0.22 * Math.sin(Math.PI * e);      // arc forward to clear the ribs
+    setOffset(a.g, v); shadowDirty();
+    if (k >= 1) lifts.splice(i, 1);
+  }
+}
+function organStatus() {
+  const out = groups().filter(g => g.out);
+  $('oNow').textContent = out.length ? `Out of the body: ${out.length} of ${groups().length}. Tap an organ to read about it or go deeper.` : 'Everything is in place. Take the organs out one at a time, front to back.';
+  const nx = groups().find(g => !g.out);
+  $('oNext').textContent = nx ? 'Take out: ' + nx.label : 'All organs are out';
+  $('oNext').disabled = !nx;
+}
+function organsBack() { for (const g of [...outG]) lift(g, false, false); }
+// any single part can be pulled out of the way on its own
+function soloOf(p) {
+  if (!p.solo) { const box = partBox(p); p.solo = { label: p.name, parts: [p], out: false, slot: -1, off: new THREE.Vector3(), box, c: box.getCenter(new THREE.Vector3()) }; }
+  return p.solo;
+}
+// spread the whole skeleton out from the middle of the body
+let boneReady = false;
+function setBoneExplode(k) {
+  const list = [...bySystem.skeleton, ...bySystem.joints];
+  if (!boneReady) { if (k === 0) return; for (const p of list) if (p.meshes.length) p.bc = partBox(p).getCenter(new THREE.Vector3()); boneReady = true; }
+  const b = bodyBox.getCenter(new THREE.Vector3()), T = new THREE.Matrix4();
+  for (const p of list) {
+    if (!p.bc || (p.solo && p.solo.out)) continue;
+    T.makeTranslation((p.bc.x - b.x) * 1.15 * k, (p.bc.y - b.y) * 0.6 * k, (p.bc.z - b.z) * 1.7 * k);
+    for (const m of p.meshes) moveMesh(m, T);
+  }
+  $('bBones').classList.toggle('on', k > 0 || !SYS.skeleton.on);
+  shadowDirty(); invalidate();
+}
+function setBones(show) {
+  SYS.skeleton.on = show; SYS.joints.on = show;
+  $('bBonesT').textContent = show ? 'Hide the bones' : 'Show the bones';
+  $('bBones').classList.toggle('on', !show || +$('boneRange').value > 0);
+  syncSystemsUI(); apply();
+}
+
+// ---------------------------------------------------------------- open an organ by zooming into it
+// The closer you get, the deeper a cut plane slices in from your side. Solid organs show a cut face;
+// hollow ones show their inner wall. Once you are inside, turning the view looks around the interior.
+const openPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0), openMats = new Map();
+const HOLLOW = /stomach|intestine|bladder|windpipe|gullet|heart|pleura|omentum/i;
+function openMat(base) {
+  let m = openMats.get(base.uuid);
+  if (!m) { m = fibreize(base.clone()); m.side = THREE.DoubleSide; m.clippingPlanes = [openPlane]; m.clipShadows = true; m.transparent = false; m.opacity = 1; openMats.set(base.uuid, m); }
+  return m;
+}
+const capMat = new THREE.MeshStandardMaterial({ color: 0x9c4a3a, roughness: 0.45, metalness: 0, side: THREE.DoubleSide, stencilWrite: true, stencilRef: 0,
+  stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp });
+capMat.userData.surf = 'soft'; fibreize(capMat);
+const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), capMat);
+cap.renderOrder = 1.1; cap.visible = false; cap.onAfterRender = r => r.clearStencil(); scene.add(cap);
+// the thing that opens is one organ: for paired organs (kidneys, testes) just the side you tapped
+const ZERO3 = new THREE.Vector3();
+function openUnit(sel) {
+  const g = sel.grp || sel._pg || (sel._pg = { label: sel.name, parts: [sel], get off() { return sel.solo ? sel.solo.off : ZERO3; } });
+  const side = sel.side && g.parts.some(p => p.side && p.side !== sel.side) ? sel.side : 'all';
+  g.units = g.units || {}; g.sten = g.sten || {};
+  if (g.units[sel.id]) return g.units[sel.id];
+  const parts = side === 'all' ? g.parts : g.parts.filter(p => p.side === sel.side);
+  // centred on the part you tapped, so a long attachment like the ureter doesn't drag the view away
+  const u = { g, parts, set: new Set(parts), box: new THREE.Box3(), inner: new Set(), stencil: [], hollow: HOLLOW.test(g.label) };
+  for (const m of sel.meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); u.box.union(m.geometry.boundingBox.clone().applyMatrix4(m.userData.m0 ? m.userData.pw.clone().multiply(m.userData.m0) : m.matrixWorld)); }
+  u.c = u.box.getCenter(new THREE.Vector3()); u.R = Math.max(0.012, u.box.getBoundingSphere(new THREE.Sphere()).radius);
+  // vessels and nerves that run through the organ come along, so you see them inside
+  const inner = u.box.clone().expandByScalar(-0.004);
+  for (const k of ['cardio', 'nervous']) for (const p of bySystem[k]) {
+    if (p.grp || !p.meshes.length) continue;
+    if (!p._c) p._c = partBox(p).getCenter(new THREE.Vector3());
+    if (inner.containsPoint(p._c)) u.inner.add(p);
+  }
+  if (!u.hollow && g.sten[side]) u.stencil = g.sten[side];
+  else if (!u.hollow) {
+    const mk = (side, op) => new THREE.MeshBasicMaterial({ side, clippingPlanes: [openPlane], depthWrite: false, depthTest: false, colorWrite: false,
+      stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op });
+    const mb = mk(THREE.BackSide, THREE.IncrementWrapStencilOp), mf = mk(THREE.FrontSide, THREE.DecrementWrapStencilOp);
+    for (const p of parts) for (const m of p.meshes) for (const mat of [mb, mf]) {
+      const h = new THREE.Mesh(m.geometry, mat); h.renderOrder = 1; h.visible = false; h.matrixAutoUpdate = false;
+      m.add(h); h.updateMatrixWorld(true); u.stencil.push(h);
+    }
+    g.sten[side] = u.stencil;
+  }
+  if (!u.hollow) {
+    u.cut = /brain/i.test(g.label) ? new THREE.Color(0xe6d9c4) : parts[0].meshes[0].userData.base.color.clone().multiplyScalar(0.8);
+  }
+  return (g.units[sel.id] = u);
+}
+const _oc = new THREE.Vector3(), _on = new THREE.Vector3();
+function updateOpen() {
+  const u = state.inspect;
+  if (!u || !(state.cutT > 0)) return;
+  _oc.copy(u.c).add(u.g.off);
+  _on.copy(_oc).sub(camera.position).normalize();                       // away from the viewer
+  const P = _oc.clone().addScaledVector(_on, u.R * (2 * state.cutT - 1) * 0.98);   // slides from the near side to the far side
+  openPlane.normal.copy(_on); openPlane.constant = -_on.dot(P);
+  cap.position.copy(P).addScaledVector(_on, 0.0004);
+  cap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), _on.clone().negate());
+  cap.scale.setScalar(u.R * 2.6);
+}
+function setCutT(t) {
+  const u = state.inspect; if (!u) return;
+  state.cutT = t;
+  for (const h of u.stencil) h.visible = t > 0;
+  cap.visible = t > 0 && !u.hollow;
+  if (u.cut) capMat.color.copy(u.cut);
+  apply();
+}
+// the whole organ a part belongs to (one side only for paired organs), or just the part itself
+const unitOf = p => openUnit(p);
+function refreshRemoved() {
+  let n = 0; for (const p of parts.values()) if (p.hidden) n++;
+  $('bBack').classList.toggle('hidden', !n);
+  $('bBack').textContent = 'Put back what I removed';
+}
+function removeUnit(p) {            // take it away to see what is left
+  const u = unitOf(p);
+  if (state.inspect) exitInspect();
+  select(null);
+  for (const q of u.parts) q.hidden = true;
+  refreshRemoved(); apply();
+}
+function putAllBack() { for (const p of parts.values()) p.hidden = false; refreshRemoved(); apply(); }
+function inspect(p) {               // look at it on its own
+  const u = unitOf(p);
+  state.inspect = u; state.cutT = 0; state.xray = false; state.isolate = false;
+  $('cutT').value = 0;
+  $('iName').textContent = u.g.label === p.name || !p.grp ? p.name + (p.side ? ` (${SIDE[p.side]})` : '') : u.g.label;
+  $('iDeep').classList.toggle('hidden', !kindFor(p));
+  $('sheet').classList.add('hidden'); $('insp').classList.remove('hidden');
+  for (const k of ['cut', 'mlab', 'olab', 'blab', 'systems', 'search']) $(k).classList.add('hidden');
+  layoutChanged();
+  flyTo(u.c.clone().add(u.g.off), fitBox(u.box, camera.aspect < 1 ? 2.0 : 1.35), null, 900);
+  apply();
+}
+function exitInspect() {
+  const u = state.inspect; if (!u) return;
+  for (const h of u.stencil) h.visible = false;
+  cap.visible = false; state.cutT = 0; state.inspect = null;
+  $('insp').classList.add('hidden');
+  if (state.sel) $('sheet').classList.remove('hidden');
+  layoutChanged(); apply();
+}
+
+// ---------------------------------------------------------------- microscope levels
+const microUI = {
+  fade(on) { $('fade').classList.toggle('on', on); },
+  level(path, i, part) {
+    document.body.classList.add('micro');
+    const lv = path[i];
+    $('mTitle').textContent = lv.title;
+    $('mScale').textContent = lv.scale;
+    $('mFrom').textContent = part.name + (part.side ? ` (${SIDE[part.side]})` : '');
+    $('mChips').replaceChildren(...path.map((l, k) => {
+      const b = Object.assign(document.createElement('button'), { textContent: l.title, className: k === i ? 'on' : '' });
+      b.addEventListener('click', () => micro.go(k));
+      return b;
+    }));
+    microUI.intro = lv.intro + (i < path.length - 1 ? ' Zoom in to go deeper.' : ' This is as deep as this view goes for now.');
+    microUI.info(null);
+    resize();
+  },
+  info(info) {
+    $('mName').textContent = info ? info.name : '';
+    $('mText').textContent = info ? info.text : microUI.intro;
+  },
+  closed() { document.body.classList.remove('micro'); controls.enabled = true; resize(); },
+};
+micro = new Micro({ renderer, canvas, OrbitControls, ui: microUI, env: envTex });
+function goDeeper(p) {
+  const k = kindFor(p);
+  if (!k) return;
+  controls.enabled = false; fly = null;
+  micro.open(p, k);
+}
+
+// ---------------------------------------------------------------- UI
+function syncSystemsUI() {
+  for (const s of SYSTEMS) { const cb = document.querySelector(`#sysList input[data-k="${s.key}"]`); if (cb) cb.checked = s.on; }
+}
+function togglePanel(id) {
+  for (const k of ['systems', 'search', 'cut', 'mlab', 'olab', 'blab']) $(k).classList.toggle('hidden', k !== id || !$(k).classList.contains('hidden'));
+  if (['cut', 'mlab', 'olab', 'blab'].includes(id) && !$(id).classList.contains('hidden')) $('sheet').classList.add('hidden');
+  layoutChanged();
+}
+function buildUI() {
+  // layer ticks
+  $('ticks').replaceChildren(...LAYERS.map((l, i) => Object.assign(document.createElement('span'), { textContent: TICKS[i] })));
+  $('peelRange').max = LAST * 100;
+  $('peelRange').addEventListener('input', e => setPeel(e.target.value / 100, true));
+
+  // systems list
+  const list = $('sysList');
+  for (const s of SYSTEMS) {
+    if (s.auto) continue;
+    const row = document.createElement('label');
+    const left = document.createElement('span');
+    left.textContent = s.label;
+    const n = Object.assign(document.createElement('span'), { className: 'n', textContent: bySystem[s.key].length + ' parts' });
+    left.appendChild(n);
+    const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: s.on });
+    cb.dataset.k = s.key;
+    cb.addEventListener('change', async () => {
+      s.on = cb.checked;
+      if (s.on && loaded[s.key] !== true) { n.textContent = 'loading…'; await loadSystem(s.key); n.textContent = bySystem[s.key].length + ' parts'; }
+      apply();
+    });
+    row.append(left, cb);
+    list.appendChild(row);
+  }
+  $('bShowAll').addEventListener('click', () => {
+    for (const p of parts.values()) p.hidden = false; refreshRemoved();
+    for (const s of SYSTEMS) if (!s.lazy) s.on = true;
+    state.isolate = false; state.xray = false;
+    syncSystemsUI(); setPeel(0);
+  });
+
+  $('bSystems').addEventListener('click', () => togglePanel('systems'));
+  $('bSearch').addEventListener('click', () => { togglePanel('search'); if (!$('search').classList.contains('hidden')) $('q').focus(); });
+  $('bCut').addEventListener('click', () => {
+    togglePanel('cut');
+    if (!$('cut').classList.contains('hidden') && !state.cut) { setCut('z', 0.5); $('cutPos').value = 500; }
+  });
+  $('bFlow').addEventListener('click', () => setFlow(!state.flow));
+  $('bBones').addEventListener('click', () => togglePanel('blab'));
+  $('bBonesT').addEventListener('click', () => setBones(!SYS.skeleton.on));
+  $('boneRange').addEventListener('input', e => setBoneExplode(e.target.value / 100));
+  $('bOrgans').addEventListener('click', () => {
+    togglePanel('olab');
+    if (!$('olab').classList.contains('hidden')) { initOrgans(); organStatus(); if (state.flow) setFlow(false); if (state.peel !== 5) setPeel(5); }
+  });
+  $('bSex').addEventListener('click', () => setSex(state.sex === 'f' ? 'm' : 'f'));
+  $('oNext').addEventListener('click', () => { const g = groups().find(x => !x.out); if (g) lift(g, true); });
+  $('oBack').addEventListener('click', () => { const out = OG.filter(x => x.out); if (out.length) lift(out.reduce((a, b) => (b.slot > a.slot ? b : a)), false); });
+  $('oAll').addEventListener('click', () => { organsBack(); homeView(true); });
+  $('bMuscle').addEventListener('click', () => {
+    togglePanel('mlab');
+    if (!$('mlab').classList.contains('hidden')) { if (state.flow) setFlow(false); if (state.peel < 2 || state.peel > 3) setPeel(2); }
+  });
+  $('exRange').addEventListener('input', e => setExplode(e.target.value / 100));
+  $('actChk').addEventListener('change', e => { state.actions = e.target.checked; $('legend').classList.toggle('hidden', !state.actions); apply(); });
+  $('legend').replaceChildren(...LEGEND.map(([n, c]) => { const s = el('span', '', n); s.style.setProperty('--c', '#' + c.toString(16).padStart(6, '0')); return s; }));
+  $('bReset').addEventListener('click', () => {
+    exitInspect(); select(null); setCut(null); $('cut').classList.add('hidden'); $('mlab').classList.add('hidden'); $('olab').classList.add('hidden');
+    $('blab').classList.add('hidden'); organsBack(); $('boneRange').value = 0; setBoneExplode(0); setBones(true);
+    if (state.flow) setFlow(false);
+    setExplode(0); $('exRange').value = 0; state.actions = false; $('actChk').checked = false; $('legend').classList.add('hidden');
+    for (const p of parts.values()) p.hidden = false; refreshRemoved();
+    setPeel(0); homeView(true);
+  });
+  document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).classList.add('hidden'); layoutChanged(); }));
+
+  // part sheet
+  $('bClose').addEventListener('click', () => select(null));
+  $('aFocus').addEventListener('click', () => state.sel && focus(state.sel));
+  $('aIsolate').addEventListener('click', () => state.sel && inspect(state.sel));
+  $('iBack').addEventListener('click', exitInspect);
+  $('iRemove').addEventListener('click', () => state.sel && removeUnit(state.sel));
+  $('iDeep').addEventListener('click', () => state.sel && goDeeper(state.sel));
+  $('cutT').addEventListener('input', e => setCutT(e.target.value / 100));
+  $('bBack').addEventListener('click', putAllBack);
+  $('aXray').addEventListener('click', () => { state.xray = !state.xray; if (state.xray) state.isolate = false; refreshSheetButtons(); apply(); });
+  $('aDeeper').addEventListener('click', () => state.sel && goDeeper(state.sel));
+  $('mBack').addEventListener('click', () => micro.go(-1));
+  $('aHide').addEventListener('click', () => state.sel && removeUnit(state.sel));
+
+  // cut
+  let axis = 'z';
+  document.querySelectorAll('#cutAxes button').forEach(b => b.addEventListener('click', () => {
+    axis = b.dataset.axis;
+    document.querySelectorAll('#cutAxes button').forEach(x => x.classList.toggle('on', x === b));
+    setCut(axis, $('cutPos').value / 1000);
+  }));
+  $('cutPos').addEventListener('input', e => setCut(axis, e.target.value / 1000));
+  $('cutOff').addEventListener('click', () => { setCut(null); $('cut').classList.add('hidden'); layoutChanged(); });
+
+  // search
+  const q = $('q'), res = $('results');
+  const run = () => {
+    const t = q.value.trim().toLowerCase();
+    res.replaceChildren();
+    if (t.length < 2) return;
+    const words = t.split(/\s+/);
+    const out = [];
+    for (const p of parts.values()) {
+      const n = p.name.toLowerCase();
+      if (!words.every(w => n.includes(w))) continue;
+      out.push([n.startsWith(t) ? 0 : 1, n.length, p]);
+      if (out.length > 400) break;
+    }
+    out.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (!out.length) { res.appendChild(Object.assign(document.createElement('div'), { className: 'none', textContent: 'Nothing by that name.' })); return; }
+    for (const [, , p] of out.slice(0, 40)) {
+      const d = document.createElement('div');
+      d.textContent = p.name + (p.side ? ` (${SIDE[p.side]})` : '');
+      d.appendChild(Object.assign(document.createElement('small'), { textContent: SYS[p.sys].label }));
+      d.addEventListener('click', () => { $('search').classList.add('hidden'); q.blur(); reveal(p); });
+      res.appendChild(d);
+    }
+  };
+  q.addEventListener('input', run);
+}
+function refreshSheetButtons() {
+  $('aIsolate').classList.toggle('on', state.isolate);
+  $('aXray').classList.toggle('on', state.xray);
+}
+
+// hooks for automated checks
+window.__app = { inspect, removeUnit, exitInspect, setCutT, THREE, openPlane, setSex, soloOf, setBoneExplode, OG, lift, initOrgans, setBones, flow, setFlow, trace, setExplode, bySystem, micro, goDeeper, kindFor, state, parts, SYS, setPeel, setCut, select, reveal, focus, homeView, apply, pick, camera, controls, renderer, loaded,
+  stats: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, parts: parts.size }) };
+
+const start = d => boot(d || {}).catch(e => { console.error(e); setLoad('Could not load: ' + e.message, 0); });
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ peel: state.peel, sel: state.sel ? state.sel.id : null }));
+if (hot && hot.ready) hot.ready(start); else start(hot && hot.data);
