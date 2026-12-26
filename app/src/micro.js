@@ -424,6 +424,11 @@ function organKind(n) {
   if (/^tongue/i.test(n)) return 'muscle';
   return 'organ';
 }
+Object.assign(PATHS, {
+  uterus: [L('Womb wall', 'about 20 mm thick', 'A slice through the wall of the womb: a thick coat of muscle, and on top of it the lining that is rebuilt every month.', ORGAN.uterus), CELL('spindle', 'Womb muscle cell', 0xd98a80), DNA],
+  ovary: [L('Inside an ovary', 'about 30 mm long', 'An ovary with its outer layer made see-through. It stores the eggs, each in its own ball of cells, and you can see them at every stage of growing.', ORGAN.ovary), CELL('round', 'Egg cell', 0xf6e3b0), DNA],
+  breast: [L('Milk gland', 'one cluster is about 2 mm across', 'Deep in the breast: a cluster of milk sacs and the ducts that drain them, packed in fat.', ORGAN.breast), CELL('round', 'Milk-making cell', 0xf0c4cf), DNA],
+});
 export function kindFor(p) {
   const n = p.name, t = p.tags;
   const has = (...x) => x.some(k => t.includes(k));
@@ -436,7 +441,7 @@ export function kindFor(p) {
     case 'nervous': return /^Retina/.test(n) ? 'retina' : /^(Sclera|Cornea)/.test(n) ? 'connective' : /^(Iris|Lens)/.test(n) || /ventricle|aqueduct/i.test(n) ? null : has('Central nervous system', 'Brain') ? 'brain' : 'nerve';
     case 'organs': return organKind(n);
     case 'lymph': return 'lymph';
-    case 'female': return /breast/i.test(n) ? 'gland' : 'organ';
+    case 'female': return /breast/i.test(n) ? 'breast' : /uterus|womb/i.test(n) ? 'uterus' : /^ovary/i.test(n) ? 'ovary' : /tube/i.test(n) ? 'airway' : 'organ';
     case 'fskin': return 'skin';
     default: return null;
   }

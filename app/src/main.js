@@ -40,7 +40,7 @@ function layerOf(sys, tags) {
   }
 }
 
-const MALE_ONLY = /testis|epididymis|ductus deferens|penis|prostate|seminal gland|ejaculatory|scrot|spermatic|cremaster|bulbospongiosus|ischiocavernosus/i;
+const MALE_ONLY = /testis|epididymis|ductus deferens|penis|prostate|seminal gland|ejaculatory|scrot|spermatic|cremaster|bulbospongiosus|ischiocavernosus|testicular|pampiniform|deferential|bulbourethral|cavernos|spongios|glans|prepuce|dartos/i;
 
 // ---------------------------------------------------------------- state
 const state = {
@@ -255,7 +255,7 @@ const SURF = {
   soft: [`diffuseColor.rgb *= 0.9 + 0.18 * n3(p * 90.0);
         eH = n3(p * 650.0) * (1.0 - smoothstep(0.0005, 0.002, w));`, '0.0002'],
 };
-const BEND = { uJ: { value: new THREE.Vector3() }, uAxis: { value: new THREE.Vector3(1, 0, 0) }, uDir: { value: new THREE.Vector3(0, -1, 0) }, uAng: { value: 0 }, uBlend: { value: 0.05 }, uBulge: { value: 0 }, uRad: { value: 0 }, uMT: { value: 0 } };
+const BEND = { uJ: { value: new THREE.Vector3() }, uAxis: { value: new THREE.Vector3(1, 0, 0) }, uDir: { value: new THREE.Vector3(0, -1, 0) }, uAng: { value: 0 }, uBlend: { value: 0.05 }, uBulge: { value: 0 }, uRad: { value: 0 }, uMT: { value: 0 }, uR0: { value: 0.08 }, uR1: { value: 0.15 } };
 const LIP = { value: new THREE.Vector4(0, 1.531, 0.096, 0.45) };
 const WORK = { uWC: { value: new THREE.Vector3() }, uWAx: { value: new THREE.Vector3(0, 1, 0) }, uWT: { value: new THREE.Vector2() }, uWMode: { value: 0 }, uWAmp: { value: 0 }, uWLen: { value: 0.1 } };
 function fibreize(m) {
@@ -286,11 +286,12 @@ function fibreize(m) {
     if (surf === 'skin' && !kind) sh.uniforms.uLip = LIP;
     if (m.userData.bend) {
       Object.assign(sh.uniforms, BEND);
-      sh.vertexShader = 'uniform vec3 uJ; uniform vec3 uAxis; uniform vec3 uDir; uniform float uAng; uniform float uBlend; uniform float uBulge; uniform float uRad;\n' + sh.vertexShader.replace('#include <project_vertex>', `
+      sh.vertexShader = 'uniform vec3 uJ; uniform vec3 uAxis; uniform vec3 uDir; uniform float uAng; uniform float uBlend; uniform float uBulge; uniform float uRad; uniform float uR0; uniform float uR1;\n' + sh.vertexShader.replace('#include <project_vertex>', `
         vec4 bw = modelMatrix * vec4(transformed, 1.0);
         bw.xyz += normalize(mat3(modelMatrix) * objectNormal) * uBulge * ${(m.userData.bulge || 0).toFixed(2)} * (1.0 - ten.x) * (1.0 - ten.y * ten.y);
         { vec3 rel = bw.xyz - uJ;
-          float a = uAng * (uRad > 0.0 ? 1.0 - smoothstep(uRad, uRad * 2.4, length(rel)) : smoothstep(-uBlend * ${m.userData.bone ? '0.2' : '1.0'}, uBlend * ${m.userData.bone ? '0.2' : '1.0'}, dot(rel, uDir)));
+          float al = dot(rel, uDir), rr = length(rel - uDir * al), cone = 0.3 * max(al, 0.0);
+          float a = uAng * (uRad > 0.0 ? 1.0 - smoothstep(uRad, uRad * 2.4, length(rel)) : ${m.userData.rigid ? m.userData.rigid.toFixed(2) : m.userData.span ? 'smoothstep(-uBlend, uBlend, al) * (1.0 - smoothstep(uR0, uR1, rr)) * (1.0 - smoothstep(0.12, 0.26, al))' : 'smoothstep(-uBlend, uBlend, al)'});
           bw.xyz = uJ + rel * cos(a) + cross(uAxis, rel) * sin(a) + uAxis * dot(uAxis, rel) * (1.0 - cos(a)); }
         vec4 mvPosition = viewMatrix * bw;
         gl_Position = projectionMatrix * mvPosition;`);
@@ -331,7 +332,7 @@ function fibreize(m) {
       `outgoingLight += diffuseColor.rgb * vec3(0.55, 0.2, 0.14) * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5) * 0.4;
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'enh' + (kind || 0) + (surf || '') + (m.userData.bend ? 'b' + (m.userData.bone ? 1 : 0) + (m.userData.bulge || 0) : m.userData.work ? 'w' : '') + (m.userData.pull ? 'p' : '');
+  m.customProgramCacheKey = () => 'enh' + (kind || 0) + (surf || '') + (m.userData.bend ? 'b' + (m.userData.rigid || 0) + (m.userData.span ? 's' : '') + (m.userData.bulge || 0) : m.userData.work ? 'w' : '') + (m.userData.pull ? 'p' : '');
   return m;
 }
 // Some organ models have holes punched in them (the stomach had one in its front wall). Close every small
@@ -668,6 +669,24 @@ canvas.addEventListener('pointerup', e => {
   select(p);
 });
 
+// ---------------------------------------------------------------- reading aloud
+const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let speaking = null;                               // the button whose text is being read
+function hush() {
+  if (canSpeak) try { speechSynthesis.cancel(); } catch (e) { /* nothing to stop */ }
+  if (speaking) { speaking.textContent = 'Read aloud'; speaking = null; }
+}
+function say(text, btn) {
+  if (!canSpeak || !text) return;
+  hush();
+  try {
+    const u = new SpeechSynthesisUtterance(text.replace(/\s+/g, ' ').slice(0, 1800)); u.lang = 'en-GB'; u.rate = 0.92;
+    u.onend = u.onerror = () => { if (btn && speaking === btn) { btn.textContent = 'Read aloud'; speaking = null; } };
+    if (btn) { btn.textContent = 'Stop'; speaking = btn; }
+    speechSynthesis.speak(u);
+  } catch (e) { /* speech is a nicety; carry on without it */ }
+}
+
 // ---------------------------------------------------------------- selection + info sheet
 function partBox(p) {
   const b = new THREE.Box3();
@@ -704,6 +723,7 @@ function renderDef(el, text) {
 }
 function select(p, opts = {}) {
   if (state.sel !== p) { clearRoute(); state.attach = null; }
+  hush();
   if (!p) {
     if (!state.sel) return;
     state.sel = null; state.isolate = false; state.xray = false;
@@ -724,6 +744,7 @@ function select(p, opts = {}) {
   $('aXray').classList.toggle('on', state.xray);
   $('aDeeper').classList.toggle('hidden', !kindFor(p));
   buildExtra(p);
+  if (state.autoSay) say($('pName').textContent);
   $('sheet').classList.remove('hidden');
   $('cut').classList.add('hidden');
   $('hint').classList.add('gone');
@@ -991,8 +1012,10 @@ const baseWorld = (mesh, out) => mesh.userData.m0 ? out.multiplyMatrices(mesh.us
 function groinPatch(p) {
   if (p._gp) return p._gp;
   const ids = new Map(), P = [], maps = new Map(), v = new THREE.Vector3(), M = new THREE.Matrix4(), E = new Map(), tris = [];
+  const inner = new Set();
   for (const m of p.meshes) {
     const g = m.geometry, pos = g.userData.p0 || g.attributes.position, idx = g.index; if (!idx) continue;
+    if ((m.userData.base0 || m.userData.base).name === 'Skin-in') { inner.add(m); continue; }      // the skin's inner face is not part of the sheet
     baseWorld(m, M); const map = new Int32Array(pos.count), flip = M.determinant() < 0;
     for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(M); const k = Math.round(v.x * 2e4) + ',' + Math.round(v.y * 2e4) + ',' + Math.round(v.z * 2e4); let id = ids.get(k); if (id === undefined) { id = P.length; ids.set(k, id); P.push(v.clone()); } map[i] = id; }
     for (let t = 0; t < idx.count; t += 3) {
@@ -1002,7 +1025,7 @@ function groinPatch(p) {
     }
     maps.set(m, map);
   }
-  const n = P.length, adj = Array.from({ length: n }, () => []), fixed = new Uint8Array(n), mid = new Uint8Array(n);
+  const n = P.length, adj = Array.from({ length: n }, () => []), fixed = new Uint8Array(n), mid = new Uint8Array(n), loose = new Set();
   for (let i = 0; i < n; i++) mid[i] = Math.abs(P[i].x) < 0.0006 ? 1 : 0;
   // points of the neighbouring skin, so the true outer edge of the patch can be told from small openings inside it
   const near = new Set(), cell = q => Math.round(q.x * 5e3) + ',' + Math.round(q.y * 5e3) + ',' + Math.round(q.z * 5e3);
@@ -1017,11 +1040,10 @@ function groinPatch(p) {
   const joined = q => { for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) if (near.has((Math.round(q.x * 5e3) + dx) + ',' + (Math.round(q.y * 5e3) + dy) + ',' + (Math.round(q.z * 5e3) + dz))) return true; return false; };
   for (const e of E.values()) {
     adj[e.a].push(e.b); adj[e.b].push(e.a);
-    if (e.n === 1) for (const i of [e.a, e.b]) if (joined(P[i])) fixed[i] = 1;
+    if (e.n === 1) for (const i of [e.a, e.b]) { if (joined(P[i])) fixed[i] = 1; else if (!mid[i]) loose.add(i); }
   }
   // the ring just inside the edge also stays where it is when it already lies on the body, so the new surface leaves the edge smoothly
-  const ring = []; for (let i = 0; i < n; i++) if (!fixed[i] && rimR(P[i]) < 1.12 && adj[i].some(j => fixed[j])) ring.push(i);
-  for (const i of ring) fixed[i] = 1;
+  for (const i of loose) if (fixed[i]) loose.delete(i);
   const tied = new Uint8Array(n), queue = [];
   for (let i = 0; i < n; i++) if (fixed[i]) { tied[i] = 1; queue.push(i); }
   while (queue.length) { const i = queue.pop(); for (const j of adj[i]) if (!tied[j]) { tied[j] = 1; queue.push(j); } }
@@ -1037,8 +1059,13 @@ function groinPatch(p) {
       let sx = 0, sy = 0, sz = 0; for (const j of adj[i]) { sx += X[j * 3]; sy += X[j * 3 + 1]; sz += X[j * 3 + 2]; }
       const c = adj[i].length; Y[o] = mid[i] ? 0 : sx / c; Y[o + 1] = sy / c; Y[o + 2] = sz / c;
     }
+    if (loose.size) {                                 // an opening inside the sheet is drawn shut onto one point on the midline
+      let cy = 0, cz = 0; for (const i of loose) { cy += Y[i * 3 + 1]; cz += Y[i * 3 + 2]; } cy /= loose.size; cz /= loose.size;
+      for (const i of loose) { Y[i * 3] = 0; Y[i * 3 + 1] = cy; Y[i * 3 + 2] = cz; }
+    }
     const t = X; X = Y; Y = t;
   }
+  for (const i of loose) mid[i] = 1;
   const N = new Float32Array(n * 3), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const normals = () => {
     N.fill(0);
@@ -1046,16 +1073,22 @@ function groinPatch(p) {
       a.fromArray(X, tris[t] * 3); b.fromArray(X, tris[t + 1] * 3).sub(a); c.fromArray(X, tris[t + 2] * 3).sub(a); b.cross(c);
       for (let j = 0; j < 3; j++) { const o = tris[t + j] * 3; N[o] += b.x; N[o + 1] += b.y; N[o + 2] += b.z; }
     }
-    for (let i = 0; i < n; i++) { const o = i * 3; if (mid[i]) N[o] = 0; const l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l; }
+    for (let i = 0; i < n; i++) {
+      const o = i * 3; if (mid[i]) N[o] = 0;
+      let l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1;
+      if (N[o] * X[o] + N[o + 1] * (X[o + 1] - 0.87) + N[o + 2] * (X[o + 2] + 0.02) < 0) l = -l;      // always pointing out of the body
+      N[o] /= l; N[o + 1] /= l; N[o + 2] /= l;
+    }
   };
   normals();
-  for (let i = 0; i < n; i++) {                       // the fold down the middle
-    if (fixed[i]) continue; const o = i * 3;
-    const d = 0.0045 * Math.exp(-((X[o] / 0.0045) ** 2)) * ss(0.846, 0.826, X[o + 1]) * ss(-0.035, -0.012, X[o + 2]);
-    X[o] -= N[o] * d; X[o + 1] -= N[o + 1] * d; X[o + 2] -= N[o + 2] * d;
+  for (let i = 0; i < n; i++) {                       // the outer folds (labia majora) and the cleft between them
+    if (fixed[i]) continue; const o = i * 3, x = Math.abs(X[o]);
+    const env = ss(0.842, 0.822, X[o + 1]) * ss(-0.035, -0.008, X[o + 2]);
+    const d = env * (0.0042 * Math.exp(-(((x - 0.0105) / 0.0065) ** 2)) - 0.0065 * Math.exp(-((x / 0.0032) ** 2)));
+    X[o] += N[o] * d; X[o + 1] += N[o + 1] * d; X[o + 2] += N[o + 2] * d;
   }
   normals();
-  return (p._gp = { X, N, maps, fixed });
+  return (p._gp = { X, N, maps, fixed, inner });
 }
 // The female urethra is short and straight: the male one is re-laid along a short line from the bladder to just in front of the vagina.
 function urethraLine(g, M) {
@@ -1095,7 +1128,7 @@ function shapeMesh(mesh, p, fem) {
     const nsrc = (kind >= 1 && kind <= 3) || kind === 9 ? g.userData.n0 : null, narr = nsrc ? new Float32Array(n * 3) : null, e = 0.0015;
     if (narr) { _s3.getNormalMatrix(M); _s3t.setFromMatrix4(M).transpose(); }
     for (let i = 0; i < n; i++) {
-      if (pm) _sv.fromArray(patch.X, pm[i] * 3); else if (ur) _sv.fromArray(ur, i * 3); else _sv.fromBufferAttribute(src, i).applyMatrix4(M);
+      if (pm) _sv.fromArray(patch.X, pm[i] * 3); else if (patch && patch.inner.has(mesh)) _sv.set(0, 0.87, -0.01); else if (ur) _sv.fromArray(ur, i * 3); else _sv.fromBufferAttribute(src, i).applyMatrix4(M);
       if (narr) {                                   // carry the surface direction through the reshaping, so light falls right on the new curves
         if (pm && !patch.fixed[pm[i]]) _sn.fromArray(patch.N, pm[i] * 3); else _sn.fromBufferAttribute(nsrc, i).applyMatrix3(_s3).normalize();
         _sa.set(Math.abs(_sn.x) < 0.8 ? 1 : 0, Math.abs(_sn.x) < 0.8 ? 0 : 1, 0).cross(_sn).normalize(); _sb.crossVectors(_sn, _sa);
@@ -1122,6 +1155,7 @@ function shapeAll(fem) {
     }
   }
   flow.reshape(fem ? v => femShape(v, 0) : null);
+  flow.skip = fem ? new Set(bySystem.cardio.filter(p => p.maleOnly).map(p => String(p.id))) : null;
   if (fem) { femShape(_sv.set(0, 1.531, 0.096), 0); LIP.value.set(0, _sv.y, _sv.z, 0.75); } else LIP.value.set(0, 1.531, 0.096, 0.45);
   exReady = false;
   for (const g of OG) { g.box.makeEmpty(); for (const p of g.parts) g.box.union(partBox(p)); g.c = g.box.getCenter(new THREE.Vector3()); }
@@ -1320,8 +1354,8 @@ function refreshRemoved() {
 }
 // skin comes off a whole region at a time: head, trunk, an arm or a leg
 function skinZone(p) {
-  const c = partBox(p).getCenter(new THREE.Vector3()).multiplyScalar(state.sex === 'f' ? 1 / FK : 1), ax = Math.abs(c.x), sd = c.x < 0 ? 'R' : 'L';
-  return c.y > 1.47 ? 'head' : ax > tab(AB, c.y) - 0.01 && c.y < 1.44 ? 'arm' + sd : c.y < 0.84 && ax > 0.03 ? 'leg' + sd : 'trunk';
+  const fem = state.sex === 'f', c = partBox(p).getCenter(new THREE.Vector3()).multiplyScalar(fem ? 1 / FK : 1), ax = Math.abs(c.x), sd = c.x < 0 ? 'R' : 'L';
+  return c.y > 1.47 ? 'head' : ax + (fem ? 0.029 : 0) > tab(AB, c.y) - 0.01 && c.y < 1.44 ? 'arm' + sd : c.y < 0.84 && ax > 0.03 ? 'leg' + sd : 'trunk';
 }
 const undoStack = [];
 function removeUnit(p) {            // take it away to see what is left
@@ -1368,19 +1402,20 @@ function exitInspect() {
 // Bend one joint and see which muscles do the work, which let go, and which ligaments hold it together.
 // The limb is bent in the shader: everything past the joint swings about the joint's axis.
 const MOVES = {
-  elbow: { label: 'Elbow', bend: 'Bending the elbow', back: 'Straightening the elbow', max: 2.3, prox: 'Humerus.l', dist: 'Ulna.l', ref: [0, 0, 1], sign: 1, rad: 0.1, cam: 0.95,
+  elbow: { label: 'Elbow', zone: 'armL', bend: 'Bending the elbow', back: 'Straightening the elbow', max: 2.2, prox: 'Humerus.l', dist: 'Ulna.l', ref: [0, 0, 1], sign: 1, r0: 0.075, r1: 0.14, cam: 1.45, view: [1, 0.1, 0.35],
     ago: /biceps brachii|\bbrachialis|brachioradialis/i, ant: /triceps brachii|anconeus/i, lig: /collateral|anular|annular/i },
-  knee: { label: 'Knee', bend: 'Bending the knee', back: 'Straightening the knee', max: 2.1, prox: 'Femur.l', dist: 'Tibia.l', ref: [0, 0, 1], sign: -1, rad: 0.15, cam: 1.35,
+  knee: { label: 'Knee', zone: 'legL', bend: 'Bending the knee', back: 'Straightening the knee', max: 2.1, prox: 'Femur.l', dist: 'Tibia.l', ref: [0, 0, 1], sign: -1, r0: 0.1, r1: 0.18, cam: 1.6, view: [1, 0.05, 0.3],
     ago: /biceps femoris|semitendinosus|semimembranosus|gastrocnemius|popliteus/i, ant: /rectus femoris|vastus/i, lig: /cruciate|collateral|patellar ligament|menisc/i },
-  hip: { label: 'Hip', bend: 'Lifting the leg forward', back: 'Lowering the leg', max: 1.45, root: 'Femur.l', ref: [0, 0, 1], sign: 1, rad: 0.17, cam: 1.9,
+  hip: { label: 'Hip', zone: 'legL', span: /glute|iliacus|psoas|piriformis|obturator|gemellus|quadratus femoris|tensor fasciae/i, bend: 'Lifting the leg forward', back: 'Lowering the leg', max: 1.3, root: 'Femur.l', ref: [0, 0, 1], sign: 1, r0: 0.06, r1: 0.14, cam: 2.2, view: [1, 0.05, 0.4],
     ago: /iliacus|psoas major|rectus femoris|sartorius|tensor fasciae|pectineus/i, ant: /gluteus maximus|biceps femoris|semitendinosus|semimembranosus/i, lig: /iliofemoral|pubofemoral|ischiofemoral/i },
-  shoulder: { label: 'Shoulder', bend: 'Raising the arm sideways', back: 'Lowering the arm', max: 1.9, root: 'Humerus.l', ref: [1, 0, 0], sign: 1, rad: 0.13, cam: 1.5,
+  shoulder: { label: 'Shoulder', zone: 'armL', span: /deltoid|pectoralis major|latissimus dorsi|teres (major|minor)|supraspinatus|infraspinatus|subscapularis|coracobrachialis|biceps brachii|triceps brachii/i, bend: 'Raising the arm sideways', back: 'Lowering the arm', max: 1.6, root: 'Humerus.l', ref: [1, 0, 0], sign: 1, r0: 0.04, r1: 0.085, cam: 1.9, view: [0.25, 0.1, 1],
     ago: /deltoid muscle|supraspinatus/i, ant: /latissimus dorsi|pectoralis major|teres major/i, lig: /glenohumeral|coracohumeral|coraco-?acromial/i },
   eyeh: { label: 'Eye sideways', eye: 'h', bend: 'Turning the eye outward', back: 'Turning the eye in toward the nose', max: 0.55, cam: 0.2,
     ago: /lateral rectus/i, ant: /medial rectus/i },
   eyev: { label: 'Eye up, down', eye: 'v', bend: 'Looking up', back: 'Looking down', max: 0.5, cam: 0.2,
     ago: /superior rectus|inferior oblique/i, ant: /inferior rectus|superior oblique/i },
 };
+const PROX = /scapula|clavicle|\brib\b|stern|vertebra|hip bone|sacrum|coccyx/i;      // bones on the body side of a joint never swing with the limb
 const EYE_PARTS = /^(Sclera|Cornea|Iris|Lens|Retina|Vitreous body|Anterior segment of eyeball|Posterior segment of eyeball|Anterior chamber of eyeball|Optic nerve \(II\)|(Lateral|Medial|Superior|Inferior) rectus muscle|(Superior|Inferior) oblique muscle|Trochlea of superior oblique muscle)$/;
 const ROLE_COL = { work: new THREE.Color(0xe32a1c), rest: new THREE.Color(0x3d78e6), lig: new THREE.Color(0xf2c230) }, DULL = new THREE.Color(0x77696a);
 function endOf(id, top, frac = 0.05) {       // centre of one end of a long bone
@@ -1392,11 +1427,12 @@ function endOf(id, top, frac = 0.05) {       // centre of one end of a long bone
   return c.multiplyScalar(1 / n);
 }
 function moveMat(p, base) {
-  const mv = state.move, role = mv.role.get(p) || '', bent = mv.limb.has(p), k = base.uuid + role + (bent ? 'b' : '');
+  const mv = state.move, role = mv.role.get(p) || '', bent = mv.limb.has(p), rigid = !bent || p.sys !== 'skeleton' ? 0 : mv.key === 'knee' && /Patella/.test(p.name) ? 0.55 : 1, span = bent && mv.span.has(p);
+  const k = base.uuid + role + (bent ? 'b' + rigid + (span ? 's' : '') : '');
   let m = mv.mats.get(k);
   if (!m) {
     m = base.clone(); m.transparent = false; m.opacity = 1; m.depthWrite = true;
-    m.userData.bend = bent; m.userData.bone = p.sys === 'skeleton'; m.userData.bulge = role === 'ago' ? 1 : role === 'ant' ? -0.4 : 0;
+    m.userData.bend = bent; m.userData.rigid = rigid; m.userData.span = span; m.userData.bulge = role === 'ago' ? 1 : role === 'ant' ? -0.4 : 0;
     if (!role && p.sys === 'muscles') m.color.lerp(DULL, 0.6).multiplyScalar(0.8);        // muscles not involved step back
     if (mv.eye && p.sys === 'skeleton') { m.transparent = true; m.opacity = 0.16; m.depthWrite = false; }
     if (role) { m.userData.role = role; m.userData.c0 = m.color.clone(); if (role !== 'lig') m.userData.pull = { value: 0 }; }
@@ -1407,9 +1443,9 @@ function moveMat(p, base) {
 function startMove(key) {
   exitInspect(); select(null); if (state.flow) setFlow(false);
   setExplode(0); $('exRange').value = 0;
-  const d0 = MOVES[key], mv = { key, d: d0, limb: new Set(), role: new Map(), mats: new Map(), t: 0, dir: 1, play: false, ph: 0 };
+  const d0 = MOVES[key], mv = { key, d: d0, span: new Set(), limb: new Set(), role: new Map(), mats: new Map(), t: 0, dir: 1, play: false, ph: 0 };
   if (d0.eye) return startEye(key, d0, mv);
-  BEND.uRad.value = 0;
+  BEND.uRad.value = 0; BEND.uR0.value = d0.r0; BEND.uR1.value = d0.r1;
   const J = d0.root ? endOf(d0.root, true, 0.035) : endOf(d0.prox, false).lerp(endOf(d0.dist, true), 0.5);
   const tip = endOf(d0.root || d0.dist, false), dir = tip.clone().sub(J), len = dir.length(); dir.normalize();
   const axis = dir.clone().cross(new THREE.Vector3(...d0.ref)).normalize().multiplyScalar(d0.sign);
@@ -1421,7 +1457,12 @@ function startMove(key) {
     if (!p._mc) p._mc = partBox(p).getCenter(new THREE.Vector3());
     rel.copy(p._mc).sub(J);
     const t = rel.dot(dir), r = rel.addScaledVector(dir, -t).length();
-    const inLimb = t > (d0.root ? -0.12 : -0.3) && r < d0.rad + (t > len * 0.9 ? 0.16 : t < 0 ? 0.03 : 0);
+    // what swings: the limb itself (bones rigidly, soft parts from the joint outward), plus the muscles and ligaments that
+    // span from the body onto the limb, which follow only where they lie against it and stretch in between
+    const mine = skinZone(p) === d0.zone;
+    const spans = !mine && p.side !== 'R' && (k === 'muscles' ? !!d0.span && d0.span.test(p.name) : k === 'joints' && p._mc.distanceTo(J) < 0.09);
+    const inLimb = k === 'skeleton' ? mine && (t > 0.02 || /Patella/.test(p.name)) && !PROX.test(p.name) : mine || spans;
+    if (spans) mv.span.add(p);
     if (inLimb) mv.limb.add(p);
     if (p.side !== 'L') continue;
     if (k === 'muscles' && inLimb && !/bursa|sheath/i.test(p.name)) { const role = d0.ago.test(p.name) ? 'ago' : d0.ant.test(p.name) ? 'ant' : ''; if (role) { mv.role.set(p, role); names[role].add(p.name); } }
@@ -1431,7 +1472,7 @@ function startMove(key) {
   if (state.peel < 2 || state.peel > 3) setPeel(2);
   moveUI(key);
   document.querySelectorAll('#mvJoints button').forEach(b => b.classList.toggle('on', b.dataset.k === key));
-  flyTo(J.clone().addScaledVector(dir, len * (d0.root ? 0.5 : 0.25)), d0.cam * (camera.aspect < 1 ? 1.5 : 1), new THREE.Vector3(d0.ref[0] ? 0.2 : 0.9, 0.15, 1), 900);
+  flyTo(J.clone().addScaledVector(dir, len * (d0.root ? 0.5 : 0.25)), d0.cam * (camera.aspect < 1 ? 1.5 : 1), new THREE.Vector3(...d0.view), 900);
   setMoveT(0); layoutChanged(); apply();
 }
 function moveUI(key) {
@@ -1476,7 +1517,7 @@ function setMoveT(t, fromPlay) {
     if (m.userData.pull) m.userData.pull.value = working ? 1.5 : -0.5;      // bands run toward the middle of a pulling muscle, and drift outward on one letting go
   }
   const short = x => x.replace(/ \(.*\)$/, '').replace(/ muscle$/, '').replace(/^(long|short|medial|lateral|anterior|posterior|superficial|deep) (head|part|belly) of /i, '').replace(/^(\w)/, c => c.toLowerCase());
-  const list = set => { const a = [...new Set([...set].map(short))]; return a.length ? a.slice(0, 3).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '') : 'none'; }, fwd = mv.dir > 0, n = mv.names;
+  const list = set => { const a = [...new Set([...set].map(short))]; return a.length ? a.slice(0, 2).join(', ') + (a.length > 2 ? ` +${a.length - 2}` : '') : 'none'; }, fwd = mv.dir > 0, n = mv.names;
   $('mvTitle').textContent = fwd ? mv.d.bend : mv.d.back;
   $('mvWork').textContent = list(fwd ? n.ago : n.ant); $('mvRest').textContent = list(fwd ? n.ant : n.ago);
   $('mvLig').textContent = list(n.lig); $('mvLigRow').style.display = n.lig.size ? '' : 'none';
@@ -1485,7 +1526,7 @@ function setMoveT(t, fromPlay) {
 function exitMove() {
   if (!state.move) return;
   state.move = null; document.body.classList.remove('moving'); BEND.uAng.value = 0; BEND.uBulge.value = 0; BEND.uRad.value = 0;
-  $('mvlab').classList.add('hidden'); layoutChanged(); apply();
+  $('mvlab').classList.add('hidden'); layoutChanged(); apply(); homeView();
 }
 
 // ---------------------------------------------------------------- microscope levels
@@ -1634,6 +1675,13 @@ function buildUI() {
   $('aHide').addEventListener('click', () => state.sel && removeUnit(state.sel));
   $('aMore').addEventListener('click', () => { const mini = $('sheet').classList.toggle('mini'); $('aMore').textContent = mini ? 'More' : 'Less'; layoutChanged(); });
   $('bRemove').addEventListener('click', () => setRm(!state.rm));
+  $('aSay').addEventListener('click', () => { if (speaking === $('aSay')) hush(); else say($('pName').textContent + '. ' + $('pDef').textContent, $('aSay')); });
+  $('mSay').addEventListener('click', () => { if (speaking === $('mSay')) hush(); else say(($('mName').textContent || $('mTitle').textContent) + '. ' + $('mText').textContent, $('mSay')); });
+  $('mBack').addEventListener('click', hush);
+  const autoSay = on => { state.autoSay = on; $('bSpeak').classList.toggle('on', on); try { localStorage.setItem('autoSay', on ? '1' : ''); } catch (e) { /* storage can be unavailable */ } if (!on) hush(); };
+  $('bSpeak').addEventListener('click', () => autoSay(!state.autoSay));
+  try { if (localStorage.getItem('autoSay')) autoSay(true); } catch (e) { /* ignore */ }
+  if (!canSpeak) for (const id of ['aSay', 'mSay', 'bSpeak']) $(id).style.display = 'none';
   $('rmUndo').addEventListener('click', undoRemove);
   $('rmAll').addEventListener('click', putAllBack);
   $('rmDone').addEventListener('click', () => setRm(false));

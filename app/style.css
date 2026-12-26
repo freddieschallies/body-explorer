@@ -235,7 +235,8 @@ body.menu #tab { display: block; right: 132px; }
 
 /* tapping a part shows a small bar; the long description opens only on "More" */
 #sheet.mini { padding: 8px 10px; }
-#sheet.mini #pSub, #sheet.mini #pTags, #sheet.mini #pDef, #sheet.mini #pExtra, #sheet.mini #aDeeper, #sheet.mini #aFocus, #sheet.mini #aXray { display: none !important; }
+#sheet.mini #pSub, #sheet.mini #pTags, #sheet.mini #pDef, #sheet.mini #pExtra, #sheet.mini #aFocus, #sheet.mini #aXray { display: none !important; }
+#sheet.mini #aDeeper { padding: 7px 10px; font-size: 13px; margin-top: 6px; }
 #sheet.mini #pName { font-size: 15px; }
 #sheet.mini #pActions { margin-top: 6px; }
 #pActions button { padding: 8px 4px; font-size: 13px; }
@@ -257,3 +258,9 @@ body:has(:is(#cut, #mlab, #olab, #blab, #insp):not(.hidden)) #peel { display: no
 #oChips { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 4px 0 2px; scrollbar-width: none; }
 #oChips button { flex: none; white-space: nowrap; font-size: 12px; padding: 6px 10px; }
 .side { max-height: 46vh; overflow-y: auto; padding: 8px 10px; font-size: 13px; }
+
+/* reading aloud */
+#pActions { display: flex; flex-wrap: wrap; gap: 6px; }
+#pActions button { flex: 1 1 28%; }
+#sheet.mini #pActions button { flex: 1 1 22%; font-size: 12px; padding: 8px 2px; }
+#mSay { font-size: 12px; padding: 6px 12px; border-radius: 999px; margin: 6px 0 2px; }

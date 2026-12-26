@@ -26,6 +26,13 @@ Fred's breakdown (26 Dec 2026), in his order. Polish first; the phone app comes 
 - Tapping a part shows a small bar (Inspect alone, Remove, More). Panels are compact and the layer slider steps
   aside while one is open. The menu is a small list behind a small handle.
 
+- Movements fixed: only the limb swings, bones move rigidly, muscles that span from the body onto the limb stretch,
+  side-on camera, view resets on close.
+- Female body: outer folds and cleft at the groin, skin-coloured; no male vessels or parts left; blood flow follows;
+  microscope views for womb wall, ovary and milk gland.
+- Read aloud: reads a part's name and description; "Speak names" says each name when tapped. Uses the browser's
+  speech; the Android app will need the phone's own text-to-speech wired in.
+
 ## Next
 - Female: the face is still the male face, the groin is a simplified smooth shape, and the skeleton is a reshaped
   male one rather than a true female one.

@@ -302,3 +302,67 @@ export function tooth() {
   g.add(tag(new THREE.Mesh(new THREE.LatheGeometry(v2([[0.37, -3.9], [0.62, -2.5], [0.87, -1], [1.0, -0.5]]), 40, 0, PH), mat(0xcbb98a, ds)), 'Cementum', 'A thin bone-like coat on the root that the anchoring fibres grip onto.'));
   return { group: g, d0: 15, dir: V(-1, 0.25, 1), focus: V(0, 0, 0) };
 }
+
+const MYO = 'A thick coat of smooth muscle, woven in three directions. It stretches enormously in pregnancy, and in labour it squeezes in waves to push the baby out. Period cramps are this muscle tightening.';
+export function uterus() {
+  const g = new THREE.Group(), R = rng(91), W = 8, D = 3.6, zf = D / 2 + 0.02;
+  layers(g, W, D, [
+    [-3.4, -3.2, 0xe9d8c4, 'Outer coat', 'A thin, slippery skin that lets the womb slide against the bladder and the bowel.'],
+    [-3.2, -2.2, 0xb8423a, 'Womb muscle (myometrium)', MYO],
+    [-2.2, -1.2, 0xc5524a, 'Womb muscle (myometrium)', MYO],
+    [-1.2, -0.2, 0xb04a44, 'Womb muscle (myometrium)', MYO],
+    [-0.2, 0.5, 0xe2a39a, 'Base layer of the lining', 'This layer stays put every month. After a period it regrows the layer above it.'],
+  ]);
+  g.add(tag(box(W, 2.1, D, glass(0xf3b9b4, 0.5), V(0, 1.55, 0)), 'Monthly lining (endometrium)', 'Thickens every month, ready to receive a fertilised egg. If none arrives it is shed as a period, and then it grows again from the base layer.'));
+  for (let i = 0; i < 7; i++) {
+    const x0 = -3.4 + i * 1.13, pts = [];
+    for (let k = 0; k <= 10; k++) pts.push(V(x0 + Math.sin(k * 1.3 + i) * 0.16, 2.55 - k * 0.25, zf - 0.1));
+    g.add(tag(tube(pts, 0.11, 0xd77f92, 60), 'Gland', 'Narrow tubes that open into the womb. After an egg is released they coil up and pour out a sugary fluid that feeds an embryo for its first days.'));
+  }
+  for (let i = 0; i < 6; i++) {
+    const x0 = -2.85 + i * 1.13, pts = [];
+    for (let k = 0; k <= 40; k++) { const a = k * 0.75; pts.push(V(x0 + Math.cos(a) * 0.16, -0.6 + k * 0.073, zf - 0.12 + Math.sin(a) * 0.12)); }
+    g.add(tag(tube(pts, 0.05, 0xd0392b, 120), 'Spiral artery', 'Corkscrew arteries that grow up into the lining each month. When hormone levels drop they clamp shut, the lining above them dies and is shed. That is a period.'));
+  }
+  const top = []; for (let i = 0; i < 30; i++) top.push({ p: V(-3.8 + i * 0.262, 2.68, zf - 0.15), s: [1, 1.25, 1] });
+  g.add(tag(instances(new THREE.SphereGeometry(0.12, 10, 8), mat(0xf0a6b0), top), 'Surface cells', 'The single layer of cells facing the inside of the womb. This is where an embryo lands and burrows in.'));
+  void R;
+  return { group: g, d0: 16, dir: V(0.3, 0.25, 1), focus: V(0, 0.2, zf) };
+}
+
+export function ovary() {
+  const g = new THREE.Group(), R = rng(57);
+  g.add(tag(sphere(3.2, glass(0xf2cfc6, 0.22), V(0, 0, 0), [1.45, 1, 0.9]), 'Outer layer (cortex)', 'The firm outer part of the ovary, where the eggs are stored and grow.'));
+  const seeds = [];
+  for (let i = 0; i < 90; i++) { const a = R() * 6.283, b = Math.acos(2 * R() - 1), r = 2.75 + R() * 0.25; seeds.push({ p: V(Math.sin(b) * Math.cos(a) * r * 1.45, Math.cos(b) * r, Math.sin(b) * Math.sin(a) * r * 0.9) }); }
+  g.add(tag(instances(new THREE.SphereGeometry(0.09, 8, 6), mat(0xf6e3b0), seeds), 'Resting eggs', 'A girl is born with all her eggs, a million or more, each asleep in a tiny shell of cells. Only about 400 will ever be released.'));
+  const grow = [[-2.6, 0.9, 0.4, 0.42], [-1.2, -1.3, 0.5, 0.6], [0.4, 1.4, -0.3, 0.5], [2.9, -0.9, 0.2, 0.38]];
+  for (const [x, y, z, r] of grow) {
+    g.add(tag(sphere(r, glass(0xe9a6bd, 0.55), V(x, y, z)), 'Growing follicle', 'Each month a handful of resting eggs wake up. The cells around each one multiply and start making the hormone oestrogen.'));
+    g.add(tag(sphere(r * 0.42, 0xf6e3b0, V(x, y, z)), 'Egg', 'The egg cell, the largest cell in the body, just big enough to see with the naked eye.'));
+  }
+  g.add(tag(sphere(1.25, glass(0xcfe3f2, 0.4), V(1.9, 0.9, 0.6)), 'Ripe follicle', 'One follicle wins the race. It swells with fluid to about 2 cm and bulges from the surface of the ovary. Around day 14 it bursts and the egg is released.'));
+  g.add(tag(sphere(1.05, glass(0xe9a6bd, 0.3), V(1.9, 0.9, 0.6)), 'Hormone-making cells', 'The wall of the ripe follicle. These cells make most of the body\'s oestrogen.'));
+  g.add(tag(sphere(0.2, 0xf6e3b0, V(2.55, 1.35, 0.9)), 'Egg', 'The ripe egg sits on a little mound at one side, ready to be swept into the tube.'));
+  const lumps = []; for (let i = 0; i < 26; i++) { const a = R() * 6.283, b = Math.acos(2 * R() - 1); lumps.push({ p: V(-0.4 + Math.sin(b) * Math.cos(a) * 0.55, -0.2 + Math.cos(b) * 0.55, -0.4 + Math.sin(b) * Math.sin(a) * 0.55) }); }
+  g.add(tag(instances(new THREE.SphereGeometry(0.34, 10, 8), mat(0xe8c24a), lumps), 'Yellow body (corpus luteum)', 'What is left of a follicle after its egg has gone. It turns yellow and makes progesterone, the hormone that keeps the womb lining thick. With no pregnancy it shrinks after about two weeks, and the period follows.'));
+  for (let i = 0; i < 4; i++) { const pts = []; for (let k = 0; k < 8; k++) pts.push(V(-4.4 + k * 0.85, (R() - 0.5) * 1.2 - 0.2, (R() - 0.5) * 0.9)); g.add(tag(tube(pts, 0.08, i % 2 ? 0x3d5fc0 : 0xd0392b, 80), 'Blood vessels', 'Enter through the middle of the ovary and carry its hormones out to the rest of the body.')); }
+  return { group: g, d0: 15, dir: V(0.2, 0.3, 1), focus: V(0, 0, 0) };
+}
+
+export function breast() {
+  const g = new THREE.Group(), R = rng(63), sacs = [], lum = [], fat = [];
+  const tips = [];
+  for (let i = 0; i < 16; i++) {
+    const a = R() * 6.283, b = Math.acos(2 * R() - 1) * 0.75, r = 1.5 + R() * 0.7, p = V(Math.sin(b) * Math.cos(a) * r, Math.cos(b) * r + 0.8, Math.sin(b) * Math.sin(a) * r * 0.8);
+    sacs.push({ p }); lum.push({ p }); tips.push(p);
+  }
+  g.add(tag(instances(new THREE.SphereGeometry(0.52, 14, 10), glass(0xf0b6c6, 0.5), sacs), 'Milk sac (alveolus)', 'A hollow ball lined with milk-making cells. In pregnancy the hormones multiply these sacs many times over. Zoom in to see a single cell.', true));
+  g.add(tag(instances(new THREE.SphereGeometry(0.3, 10, 8), mat(0xfff4e2), lum), 'Milk', 'Made from what the blood brings: water, fat, sugar, protein and antibodies. It collects in the middle of each sac.'));
+  for (const p of tips) g.add(tag(tube([p.clone(), p.clone().multiplyScalar(0.45).add(V(0, -0.2, 0)), V(0, -1.2, 0)], 0.09, 0xd99aae, 24), 'Small duct', 'Each sac drains into a fine tube. Thin muscle-like cells wrapped around the sacs squeeze the milk into them when the baby suckles.'));
+  g.add(tag(tube([V(0, -1.2, 0), V(0.2, -2.4, 0.1), V(0.1, -3.6, 0)], 0.26, 0xd99aae, 30), 'Milk duct', 'About fifteen to twenty of these run to the nipple, one from each lobe of the gland.'));
+  for (let i = 0; i < 40; i++) { const a = R() * 6.283, r = 3.2 + R() * 1.2, y = (R() - 0.5) * 6; fat.push({ p: V(Math.cos(a) * r, y, Math.sin(a) * r * 0.7), s: [1, 1, 1].map(() => 0.8 + R() * 0.5) }); }
+  g.add(tag(instances(new THREE.SphereGeometry(0.62, 12, 8), glass(0xf3dc8a, 0.35), fat), 'Fat cells', 'Most of the breast is fat, which gives it its size and shape. The amount of fat has nothing to do with how much milk can be made.'));
+  for (let i = 0; i < 3; i++) { const pts = []; for (let k = 0; k < 7; k++) pts.push(V(-2.8 + k * 0.95, 2.6 - i * 2.2 + (R() - 0.5) * 0.8, 1.6 + (R() - 0.5) * 0.5)); g.add(tag(tube(pts, 0.06, i % 2 ? 0x3d5fc0 : 0xd0392b, 60), 'Capillaries', 'Bring the raw materials for milk and the hormones that switch production on.')); }
+  return { group: g, d0: 15, dir: V(0.25, 0.2, 1), focus: V(0, 0, 0) };
+}

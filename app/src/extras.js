@@ -71,7 +71,7 @@ export class Flow {
     this.active = true;
     this.update(0);
   }
-  all() { const ls = []; for (const id in this.v) ls.push(...this.v[id].lines); this.seed(ls, 115, 0.0034); }
+  all() { const ls = []; for (const id in this.v) { if (this.skip && this.skip.has(id)) continue; ls.push(...this.v[id].lines); } this.seed(ls, 115, 0.0034); }
   stop() { if (this.points) { this.scene.remove(this.points); this.points.geometry.dispose(); this.points = null; } this.active = false; }
   // heartbeat: arteries surge with each beat, veins flow steadily
   beat() { const ph = (this.t * 72 / 60) % 1; return Math.exp(-((ph - 0.14) ** 2) / 0.012); }
