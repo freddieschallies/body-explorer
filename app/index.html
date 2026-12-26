@@ -19,22 +19,23 @@
   </div>
 </div>
 
-<button id="tab" aria-expanded="false" aria-controls="modes">Menu</button>
+<button id="tab" aria-expanded="false" aria-controls="modes" aria-label="Menu">☰</button>
 <div id="modes">
-  <div class="ph"><span>Menu</span><button class="x" id="tabClose" aria-label="Close the menu">×</button></div>
-  <button id="bSex">Switch to female body</button>
+  <button id="bSex">Female body</button>
+  <button id="bRemove">Remove parts</button>
   <button id="bFlow">Blood flow</button>
-  <button id="bMuscle">Muscle lab</button>
+  <button id="bMuscle">Muscles</button>
   <button id="bMove">Movements</button>
-  <button id="bOrgans">Organ lab</button>
+  <button id="bOrgans">Organs</button>
   <button id="bBones">Bones</button>
-  <div class="sep"></div>
   <button id="bSearch">Search</button>
   <button id="bSystems">Systems</button>
   <button id="bCut">Cut</button>
-  <button id="bReset">Reset view</button>
+  <button id="bReset">Reset</button>
 </div>
 <button id="bBack" class="hidden on">Put back what I removed</button>
+
+<div id="rmbar" class="hidden"><span>Tap a part to remove it</span><button id="rmUndo">Undo</button><button id="rmAll">All back</button><button id="rmDone">Done</button></div>
 
 <div id="hint">Drag to turn · pinch to zoom · tap a part</div>
 
@@ -51,6 +52,7 @@
     <button id="aIsolate">Inspect alone</button>
     <button id="aXray">X-ray</button>
     <button id="aHide">Remove</button>
+    <button id="aMore">More</button>
   </div>
   <button id="aDeeper" class="wide deep">Go deeper: zoom inside this part</button>
   <div id="pExtra"></div>

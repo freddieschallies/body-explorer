@@ -20,6 +20,12 @@ Fred's breakdown (26 Dec 2026), in his order. Polish first; the phone app comes 
 - Movements: slim bar at the bottom; muscle fibres are clearly visible; pulling muscles turn red with bright bands
   running toward the middle, muscles letting go turn blue.
 
+- Female pelvis: the groin skin is one smooth surface with a fold; inside, the bladder is smaller and the womb and
+  vagina sit joined between bladder and rectum; short female urethra; the open top of the rectum is closed.
+- Remove parts mode: every tap takes a part away (skin comes off by region), with Undo and All back.
+- Tapping a part shows a small bar (Inspect alone, Remove, More). Panels are compact and the layer slider steps
+  aside while one is open. The menu is a small list behind a small handle.
+
 ## Next
 - Female: the face is still the male face, the groin is a simplified smooth shape, and the skeleton is a reshaped
   male one rather than a true female one.
