@@ -676,15 +676,27 @@ function hush() {
   if (canSpeak) try { speechSynthesis.cancel(); } catch (e) { /* nothing to stop */ }
   if (speaking) { speaking.textContent = 'Read aloud'; speaking = null; }
 }
+let noteTimer = 0;
+function note(text) {                              // a short message at the top of the screen
+  const h = $('hint'); h.textContent = text; h.classList.remove('gone'); h.style.display = 'block';
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => h.classList.add('gone'), 6000);
+}
+const NO_VOICE = 'This screen has no voice. Open the page in Chrome to hear it read aloud.';
 function say(text, btn) {
-  if (!canSpeak || !text) return;
+  if (!text) return;
+  if (!canSpeak) { note(NO_VOICE); return; }
   hush();
   try {
     const u = new SpeechSynthesisUtterance(text.replace(/\s+/g, ' ').slice(0, 1800)); u.lang = 'en-GB'; u.rate = 0.92;
-    u.onend = u.onerror = () => { if (btn && speaking === btn) { btn.textContent = 'Read aloud'; speaking = null; } };
+    let started = false;
+    const done = () => { if (btn && speaking === btn) { btn.textContent = 'Read aloud'; speaking = null; } };
+    u.onstart = () => { started = true; };
+    u.onend = done;
+    u.onerror = () => { done(); if (!started) note(NO_VOICE); };
     if (btn) { btn.textContent = 'Stop'; speaking = btn; }
     speechSynthesis.speak(u);
-  } catch (e) { /* speech is a nicety; carry on without it */ }
+    setTimeout(() => { if (!started && speaking === btn && !speechSynthesis.speaking && !speechSynthesis.pending) { done(); note(NO_VOICE); } }, 2500);
+  } catch (e) { note(NO_VOICE); }
 }
 
 // ---------------------------------------------------------------- selection + info sheet
@@ -1681,7 +1693,7 @@ function buildUI() {
   const autoSay = on => { state.autoSay = on; $('bSpeak').classList.toggle('on', on); try { localStorage.setItem('autoSay', on ? '1' : ''); } catch (e) { /* storage can be unavailable */ } if (!on) hush(); };
   $('bSpeak').addEventListener('click', () => autoSay(!state.autoSay));
   try { if (localStorage.getItem('autoSay')) autoSay(true); } catch (e) { /* ignore */ }
-  if (!canSpeak) for (const id of ['aSay', 'mSay', 'bSpeak']) $(id).style.display = 'none';
+  if (canSpeak) try { speechSynthesis.getVoices(); } catch (e) { /* voices load in the background */ }
   $('rmUndo').addEventListener('click', undoRemove);
   $('rmAll').addEventListener('click', putAllBack);
   $('rmDone').addEventListener('click', () => setRm(false));
