@@ -241,7 +241,8 @@ float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
              mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x), mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y), f.z); }`;
 // what each kind of tissue looks like up close: colour mottling plus a fine relief that catches the light
 const SURF = {
-  skin: [`float mot = 0.6 * n3(p * 38.0) + 0.4 * n3(p * 9.0);
+  skin: [`{ vec3 dl = (p - uLip.xyz) / vec3(0.024, 0.0078, 0.03); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.32, 0.33), uLip.w * (1.0 - smoothstep(0.5, 1.0, length(dl)))); }
+        float mot = 0.6 * n3(p * 38.0) + 0.4 * n3(p * 9.0);
         diffuseColor.rgb *= 0.92 + 0.13 * mot;
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.1, 0.88, 0.84), 0.55 * smoothstep(0.5, 0.9, n3(p * 6.0 + 3.1)));
         eH = (0.7 * n3(p * 1300.0) + 0.3 * n3(p * 420.0)) * (1.0 - smoothstep(0.00025, 0.0011, w));`, '0.00016'],
@@ -255,6 +256,7 @@ const SURF = {
         eH = n3(p * 650.0) * (1.0 - smoothstep(0.0005, 0.002, w));`, '0.0002'],
 };
 const BEND = { uJ: { value: new THREE.Vector3() }, uAxis: { value: new THREE.Vector3(1, 0, 0) }, uDir: { value: new THREE.Vector3(0, -1, 0) }, uAng: { value: 0 }, uBlend: { value: 0.05 }, uBulge: { value: 0 }, uRad: { value: 0 }, uMT: { value: 0 } };
+const LIP = { value: new THREE.Vector4(0, 1.531, 0.096, 0.45) };
 const WORK = { uWC: { value: new THREE.Vector3() }, uWAx: { value: new THREE.Vector3(0, 1, 0) }, uWT: { value: new THREE.Vector2() }, uWMode: { value: 0 }, uWAmp: { value: 0 }, uWLen: { value: 0.1 } };
 function fibreize(m) {
   const kind = m.userData.fibre, surf = m.userData.surf;
@@ -281,6 +283,7 @@ function fibreize(m) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 fib;\nattribute vec2 ten;\nvarying vec3 vFib;\nvarying vec2 vTen;\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFib = fib;\nvTen = ten;\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     if (m.userData.pull) { sh.uniforms.uPull = m.userData.pull; sh.uniforms.uMT = BEND.uMT; }
+    if (surf === 'skin' && !kind) sh.uniforms.uLip = LIP;
     if (m.userData.bend) {
       Object.assign(sh.uniforms, BEND);
       sh.vertexShader = 'uniform vec3 uJ; uniform vec3 uAxis; uniform vec3 uDir; uniform float uAng; uniform float uBlend; uniform float uBulge; uniform float uRad;\n' + sh.vertexShader.replace('#include <project_vertex>', `
@@ -313,7 +316,7 @@ function fibreize(m) {
         vec4 mvPosition = viewMatrix * bw;
         gl_Position = projectionMatrix * mvPosition;`);
     }
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFib;\nvarying vec2 vTen;\nvarying vec3 vWPos;' + (m.userData.pull ? '\nuniform float uPull; uniform float uMT;' : '') + FIB_GLSL)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFib;\nvarying vec2 vTen;\nvarying vec3 vWPos;' + (m.userData.pull ? '\nuniform float uPull; uniform float uMT;' : '') + (surf === 'skin' && !kind ? '\nuniform vec4 uLip;' : '') + FIB_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 p = vWPos; float w = max(max(fwidth(p.x), fwidth(p.y)), fwidth(p.z));
         ${colour} }`)
@@ -936,8 +939,8 @@ function femaleGroups() {
 }
 // ---- the female body: every layer of the same body is reshaped together, so skin, muscle and bone still fit
 const FK = 0.93;                                   // overall size
-const SX = [[0, 1], [0.5, 1], [0.7, 1.05], [0.86, 1.09], [0.93, 1.07], [1.0, 0.96], [1.06, 0.9], [1.15, 0.92], [1.25, 0.91], [1.4, 0.895], [1.47, 0.94], [1.52, 0.95], [1.75, 0.96]];   // width by height
-const SZ = [[0, 1], [0.5, 1], [0.7, 1.03], [0.86, 1.05], [0.95, 1.0], [1.06, 0.92], [1.25, 0.93], [1.4, 0.94], [1.5, 0.96], [1.75, 0.97]];                                            // depth by height
+const SX = [[0, 1], [0.5, 1], [0.7, 1.05], [0.86, 1.1], [0.93, 1.08], [1.0, 0.95], [1.06, 0.875], [1.15, 0.895], [1.25, 0.895], [1.4, 0.875], [1.47, 0.9], [1.52, 0.95], [1.75, 0.96]];   // width by height
+const SZ = [[0, 1], [0.5, 1], [0.7, 1.03], [0.86, 1.05], [0.95, 1.0], [1.06, 0.91], [1.25, 0.91], [1.4, 0.92], [1.47, 0.92], [1.52, 0.96], [1.75, 0.97]];                                            // depth by height
 const AB = [[0, 0.21], [1.0, 0.21], [1.06, 0.178], [1.2, 0.178], [1.3, 0.21], [1.75, 0.21]];                                                                                          // where the arm starts
 const tab = (t, y) => { if (y <= t[0][0]) return t[0][1]; for (let i = 1; i < t.length; i++) if (y <= t[i][0]) { const a = t[i - 1], b = t[i]; return a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]); } return t[t.length - 1][1]; };
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -949,6 +952,18 @@ function femShape(v, kind) {
     const w = ss(0.045, -0.02, v.z), y0 = v.y;
     v.y = y0 - (FS.hairY - y0) * 1.7 * w; v.z -= 0.012 * w * ss(FS.hairY, FS.hairY - 0.08, y0);
   }
+  if (kind === 9) { v.y = 1.6165 + (v.y - 1.6145) * 0.55; kind = 1; }        // finer eyebrows
+  if (v.y > 1.46 && v.z > -0.02) {                  // the face: narrower jaw, smaller chin and nose, softer brow, fuller lips
+    const fy = v.y, wf = ss(-0.02, 0.04, v.z);
+    const jw = fy < 1.49 ? 1 - 0.14 * ss(1.46, 1.49, fy) : fy < 1.52 ? 0.86 + (fy - 1.49) / 0.03 * 0.04 : fy < 1.56 ? 0.9 + (fy - 1.52) / 0.04 * 0.06 : fy < 1.6 ? 0.96 + (fy - 1.56) / 0.04 * 0.04 : 1;
+    v.x *= 1 + (jw - 1) * wf;
+    const ch = ss(1.535, 1.5, fy) * ss(1.465, 1.49, fy) * ss(0.04, 0.07, v.z);
+    v.z -= 0.005 * ch; v.y += 0.004 * ch;
+    const gn = Math.exp(-((v.x / 0.02) ** 2 + ((fy - 1.565) / 0.026) ** 2)) * ss(0.082, 0.105, v.z);
+    v.z -= 0.006 * gn; v.x *= 1 - 0.14 * gn;
+    v.z -= 0.004 * Math.exp(-(((fy - 1.617) / 0.012) ** 2)) * ss(0.07, 0.09, v.z);
+    v.z += 0.003 * Math.exp(-((v.x / 0.022) ** 2 + ((fy - 1.531) / 0.008) ** 2)) * ss(0.08, 0.095, v.z);
+  }
   // the female pelvis, front to back: bladder, then vagina and womb, then rectum. The male bladder is large and fills that
   // space, so it is made smaller and the womb and vagina are set between it and the rectum, joined end to end.
   if (kind === 5) { v.x *= 0.62; v.y = 0.829 + (v.y - 0.829) * 0.62; v.z = 0.044 + (v.z - 0.044) * 0.62; }
@@ -959,10 +974,12 @@ function femShape(v, kind) {
   const y = v.y, ax = Math.abs(v.x), sg = v.x < 0 ? -1 : 1;
   const sx = tab(SX, y), sz = tab(SZ, y), a = tab(AB, y), lo = a - 0.022 - 0.05 * ss(1.2, 1.28, y);
   const wa = ss(lo, a, ax) * (1 - ss(1.42, 1.47, y));               // 1 on the arm, 0 on the trunk, legs and head
-  let x = ax * sx * (1 - wa) + (ax - 0.024) * wa, z = v.z * (sz * (1 - wa) + 0.95 * wa), yy = v.y;
+  // arms: moved in with the shoulders and made a little slimmer about their own middle line
+  const thin = 1 - 0.1 * ss(1.4, 1.25, y) * ss(0.8, 0.86, y), xc = 0.213 + (1.2 - Math.min(1.25, Math.max(0.8, y))) * 0.168, zc = y > 1.0 ? -0.02 - (y - 1.0) * 0.033 : -0.02 + (1.0 - y) * 0.31;
+  let x = ax * sx * (1 - wa) + (xc + (ax - xc) * thin - 0.029) * wa, z = v.z * sz * (1 - wa) + (zc + (v.z - zc) * thin) * wa, yy = v.y;
   if (kind === 1 && v.z > 0) {                      // breasts, on the skin only
     const dx = (x - 0.077) / 0.068, dy = (y - 1.287) / (y > 1.287 ? 0.105 : 0.062), g = Math.exp(-1.5 * (dx * dx + dy * dy)) * ss(0, 0.06, v.z);
-    z += 0.058 * g; yy -= 0.012 * g;
+    z += 0.064 * g; yy -= 0.012 * g;
   }
   v.set(sg * x * FK, yy * FK, z * FK);
   return v;
@@ -1060,7 +1077,7 @@ function urethraLine(g, M) {
   }
   return (g.userData.ur = W);
 }
-const shapeKind = p => p.sys === 'skin' ? (/^Hairs of head/.test(p.name) ? 2 : /Urogenital/.test(p.name) ? 3 : 1)
+const shapeKind = p => p.sys === 'skin' ? (/^Hairs of head/.test(p.name) ? 2 : /Urogenital/.test(p.name) ? 3 : /^Hairs of eyebrow/.test(p.name) ? 9 : 1)
   : p.sys === 'female' ? (/^Vagina/.test(p.name) ? 6 : /^Breast/.test(p.name) ? 0 : 7)
   : p.sys === 'organs' ? (p.name === 'Urinary bladder' ? 5 : p.name === 'Urethra' ? 8 : 0) : 0;
 function shapeMesh(mesh, p, fem) {
@@ -1075,7 +1092,7 @@ function shapeMesh(mesh, p, fem) {
     const M = baseWorld(mesh, _sM); _sMi.copy(M).invert();
     const kind = shapeKind(p), fk = kind === 3 || kind === 8 ? 0 : kind;
     const patch = kind === 3 ? groinPatch(p) : null, pm = patch ? patch.maps.get(mesh) : null, ur = kind === 8 ? urethraLine(g, M) : null;
-    const nsrc = kind >= 1 && kind <= 3 ? g.userData.n0 : null, narr = nsrc ? new Float32Array(n * 3) : null, e = 0.0015;
+    const nsrc = (kind >= 1 && kind <= 3) || kind === 9 ? g.userData.n0 : null, narr = nsrc ? new Float32Array(n * 3) : null, e = 0.0015;
     if (narr) { _s3.getNormalMatrix(M); _s3t.setFromMatrix4(M).transpose(); }
     for (let i = 0; i < n; i++) {
       if (pm) _sv.fromArray(patch.X, pm[i] * 3); else if (ur) _sv.fromArray(ur, i * 3); else _sv.fromBufferAttribute(src, i).applyMatrix4(M);
@@ -1105,6 +1122,7 @@ function shapeAll(fem) {
     }
   }
   flow.reshape(fem ? v => femShape(v, 0) : null);
+  if (fem) { femShape(_sv.set(0, 1.531, 0.096), 0); LIP.value.set(0, _sv.y, _sv.z, 0.75); } else LIP.value.set(0, 1.531, 0.096, 0.45);
   exReady = false;
   for (const g of OG) { g.box.makeEmpty(); for (const p of g.parts) g.box.union(partBox(p)); g.c = g.box.getCenter(new THREE.Vector3()); }
   shadowDirty(); invalidate();
