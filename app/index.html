@@ -16,22 +16,25 @@
   <div id="brand">Body Explorer</div>
   <div id="tools">
     <button id="mBack" class="tb">‹ Back to body</button>
-    <button id="bSearch" class="tb">Search</button>
-    <button id="bSystems" class="tb">Systems</button>
-    <button id="bCut" class="tb">Cut</button>
-    <button id="bReset" class="tb">Reset</button>
   </div>
 </div>
 
+<button id="tab" aria-expanded="false" aria-controls="modes">Menu</button>
 <div id="modes">
-  <button id="bSex">Male body</button>
+  <div class="ph"><span>Menu</span><button class="x" id="tabClose" aria-label="Close the menu">×</button></div>
+  <button id="bSex">Switch to female body</button>
   <button id="bFlow">Blood flow</button>
   <button id="bMuscle">Muscle lab</button>
   <button id="bMove">Movements</button>
   <button id="bOrgans">Organ lab</button>
   <button id="bBones">Bones</button>
-  <button id="bBack" class="hidden on">Put back what I removed</button>
+  <div class="sep"></div>
+  <button id="bSearch">Search</button>
+  <button id="bSystems">Systems</button>
+  <button id="bCut">Cut</button>
+  <button id="bReset">Reset view</button>
 </div>
+<button id="bBack" class="hidden on">Put back what I removed</button>
 
 <div id="hint">Drag to turn · pinch to zoom · tap a part</div>
 
@@ -109,13 +112,12 @@
 </div>
 
 <div id="mvlab" class="panel hidden">
-  <div class="ph"><span>Movements</span><button class="x" id="mvClose">×</button></div>
-  <div id="mvJoints" class="row2"><button data-k="elbow">Elbow</button><button data-k="knee">Knee</button><button data-k="hip">Hip</button><button data-k="shoulder">Shoulder</button><button data-k="eyeh">Eye sideways</button><button data-k="eyev">Eye up, down</button></div>
+  <div id="mvTop"><div id="mvJoints"><button data-k="elbow">Elbow</button><button data-k="knee">Knee</button><button data-k="hip">Hip</button><button data-k="shoulder">Shoulder</button><button data-k="eyeh">Eye sideways</button><button data-k="eyev">Eye up, down</button></div><button class="x" id="mvClose" aria-label="Close movements">×</button></div>
   <div id="mvRow"><input id="mvAng" type="range" min="0" max="100" value="0" aria-label="Move the joint"><button id="mvPlay">Play</button></div>
-  <div id="mvTitle"></div>
-  <div class="mvr"><i style="background:#ff3a22"></i><b>Pulling</b><span id="mvWork"></span></div>
-  <div class="mvr"><i style="background:#2f7dff"></i><b>Letting go</b><span id="mvRest"></span></div>
-  <div class="mvr" id="mvLigRow"><i style="background:#ffc93a"></i><b>Ligaments</b><span id="mvLig"></span></div>
+  <div id="mvInfo"><b id="mvTitle"></b>
+    <span class="mvr"><i style="background:#e32a1c"></i>Pulling: <span id="mvWork"></span></span>
+    <span class="mvr"><i style="background:#3d78e6"></i>Letting go: <span id="mvRest"></span></span>
+    <span class="mvr" id="mvLigRow"><i style="background:#f2c230"></i>Ligaments: <span id="mvLig"></span></span></div>
 </div>
 
 <div id="insp" class="panel hidden">

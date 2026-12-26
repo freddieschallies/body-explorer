@@ -18,7 +18,6 @@ const SYSTEMS = [
   { key: 'skin',       label: 'Skin',                on: true },
   { key: 'insertions', label: 'Muscle attachment points', on: false, lazy: true },
   { key: 'female',     label: 'Female organs',        on: false, lazy: true, auto: true },
-  { key: 'fskin',      label: 'Female body surface',  on: false, lazy: true, auto: true },
 ];
 const SYS = Object.fromEntries(SYSTEMS.map(s => [s.key, s]));
 // peel order, outside in. The last layer never peels away.
@@ -134,6 +133,7 @@ function viewShift() {
   if (h < w * 1.05) return h > 480 ? 46 : 0;
   if (document.body.classList.contains('micro')) return Math.round(h * 0.17);
   const open = ['sheet', 'cut', 'mlab', 'olab', 'blab', 'insp', 'mvlab'].some(k => !document.getElementById(k).classList.contains('hidden'));
+  if (state.move) return Math.round(h * 0.09);
   return Math.round(open ? h * 0.2 : document.body.classList.contains('peelmin') ? 14 : 48);
 }
 let shiftNow = 0, shiftGoal = 0, micro = null;
@@ -194,6 +194,7 @@ function tick(now) {
   }
   const dt = Math.min(0.05, (now - lastNow) / 1000) || 0; lastNow = now;
   if (state.work) stepWork(dt);
+  if (state.move) { BEND.uMT.value += dt; invalidate(); }
   if (state.move && state.move.play) { state.move.ph += dt; setMoveT(0.5 - 0.5 * Math.cos(state.move.ph * 1.3), true); invalidate(); }
   if (lifts.length) { stepLifts(now); needsRender = true; }
   if (flow.active) {
@@ -251,7 +252,7 @@ const SURF = {
   soft: [`diffuseColor.rgb *= 0.9 + 0.18 * n3(p * 90.0);
         eH = n3(p * 650.0) * (1.0 - smoothstep(0.0005, 0.002, w));`, '0.0002'],
 };
-const BEND = { uJ: { value: new THREE.Vector3() }, uAxis: { value: new THREE.Vector3(1, 0, 0) }, uDir: { value: new THREE.Vector3(0, -1, 0) }, uAng: { value: 0 }, uBlend: { value: 0.05 }, uBulge: { value: 0 }, uRad: { value: 0 } };
+const BEND = { uJ: { value: new THREE.Vector3() }, uAxis: { value: new THREE.Vector3(1, 0, 0) }, uDir: { value: new THREE.Vector3(0, -1, 0) }, uAng: { value: 0 }, uBlend: { value: 0.05 }, uBulge: { value: 0 }, uRad: { value: 0 }, uMT: { value: 0 } };
 const WORK = { uWC: { value: new THREE.Vector3() }, uWAx: { value: new THREE.Vector3(0, 1, 0) }, uWT: { value: new THREE.Vector2() }, uWMode: { value: 0 }, uWAmp: { value: 0 }, uWLen: { value: 0.1 } };
 function fibreize(m) {
   const kind = m.userData.fibre, surf = m.userData.surf;
@@ -259,23 +260,25 @@ function fibreize(m) {
   m.envMapIntensity = 1;
   let colour, bump;
   if (kind) {
-    const freq = kind === 1 ? '820.0' : '1500.0', lo = kind === 1 ? '0.62' : '0.84', amp = kind === 1 ? '0.72' : '0.3';
-    colour = `vec2 q = vFib.xy * ${freq} + 0.5 * fnz(vec2(vFib.z * 55.0, vFib.x * 8.0));
-        float fw = max(fwidth(q.x), fwidth(q.y));
-        float n = 0.55 * fnz(q) + 0.3 * fnz(q * 2.7 + 5.3) + 0.15 * fnz(q * 0.23 + 1.7);
-        float fade = 1.0 - smoothstep(0.35, 1.3, fw);
-        diffuseColor.rgb *= mix(1.0, ${lo} + ${amp} * n, fade);
-        vec2 q2 = vFib.xy * 190.0 + 0.4 * fnz(vec2(vFib.z * 14.0, vFib.y * 5.0));
-        float w2 = max(fwidth(q2.x), fwidth(q2.y)), n2 = fnz(q2), fade2 = 1.0 - smoothstep(0.35, 1.3, w2);
-        diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * n2, fade2);
-        diffuseColor.rgb *= 0.93 + 0.14 * n3(p * 30.0);
-        eH = n * fade * 0.5 + n2 * fade2;` + (kind === 1 ? `
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.86, 0.78) * (0.86 + 0.2 * n), smoothstep(0.25, 0.85, vTen.x) * 0.9);` : '');
-    bump = kind === 1 ? '0.0007' : '0.0004';
+    const F1 = kind === 1 ? '250.0' : '420.0', F2 = kind === 1 ? '860.0' : '1300.0', lo1 = kind === 1 ? '0.5' : '0.82', lo2 = kind === 1 ? '0.74' : '0.9';
+    colour = `vec2 fx = vFib.xy;
+        float wob = fnz(vec2(vFib.z * 26.0, dot(fx, vec2(-0.6, 0.8)) * 40.0));
+        float ph1 = dot(fx, vec2(0.8, 0.6)) * ${F1} + 0.9 * wob;            // bundles of fibres
+        float ph2 = dot(fx, vec2(-0.55, 0.83)) * ${F2} + 1.7 * wob;         // single fibres
+        float fade = 1.0 - smoothstep(0.3, 0.95, fwidth(ph1)), fade2 = 1.0 - smoothstep(0.3, 0.95, fwidth(ph2));
+        float g1 = smoothstep(0.0, 0.32, abs(fract(ph1) - 0.5) * 2.0), g2 = smoothstep(0.0, 0.45, abs(fract(ph2) - 0.5) * 2.0);   // 0 in the groove between fibres
+        float n = fnz(fx * 300.0 + wob);
+        diffuseColor.rgb *= mix(1.0, mix(${lo1}, 1.1, g1), fade) * mix(1.0, mix(${lo2}, 1.06, g2), fade2) * (0.9 + 0.2 * n3(p * 30.0));
+        eH = g1 * fade * 0.7 + g2 * fade2 * 0.3;` + (kind === 1 ? `
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.86, 0.78) * (0.86 + 0.2 * n), smoothstep(0.25, 0.85, vTen.x) * 0.9);` : '') + (m.userData.pull ? `
+        { float band = pow(0.5 + 0.5 * sin(6.2832 * (abs(vFib.z) * 24.0 + uMT * uPull)), 5.0) * (1.0 - vTen.x);
+          diffuseColor.rgb += vec3(1.0, 0.9, 0.7) * band * 0.3 * min(1.0, abs(uPull)); }` : '');
+    bump = kind === 1 ? '0.0012' : '0.0005';
   } else [colour, bump] = SURF[surf];
   m.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 fib;\nattribute vec2 ten;\nvarying vec3 vFib;\nvarying vec2 vTen;\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFib = fib;\nvTen = ten;\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    if (m.userData.pull) { sh.uniforms.uPull = m.userData.pull; sh.uniforms.uMT = BEND.uMT; }
     if (m.userData.bend) {
       Object.assign(sh.uniforms, BEND);
       sh.vertexShader = 'uniform vec3 uJ; uniform vec3 uAxis; uniform vec3 uDir; uniform float uAng; uniform float uBlend; uniform float uBulge; uniform float uRad;\n' + sh.vertexShader.replace('#include <project_vertex>', `
@@ -308,7 +311,7 @@ function fibreize(m) {
         vec4 mvPosition = viewMatrix * bw;
         gl_Position = projectionMatrix * mvPosition;`);
     }
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFib;\nvarying vec2 vTen;\nvarying vec3 vWPos;' + FIB_GLSL)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFib;\nvarying vec2 vTen;\nvarying vec3 vWPos;' + (m.userData.pull ? '\nuniform float uPull; uniform float uMT;' : '') + FIB_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 p = vWPos; float w = max(max(fwidth(p.x), fwidth(p.y)), fwidth(p.z));
         ${colour} }`)
@@ -323,7 +326,7 @@ function fibreize(m) {
       `outgoingLight += diffuseColor.rgb * vec3(0.55, 0.2, 0.14) * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5) * 0.4;
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'enh' + (kind || 0) + (surf || '') + (m.userData.bend ? 'b' + (m.userData.bone ? 1 : 0) + (m.userData.bulge || 0) : m.userData.work ? 'w' : '');
+  m.customProgramCacheKey = () => 'enh' + (kind || 0) + (surf || '') + (m.userData.bend ? 'b' + (m.userData.bone ? 1 : 0) + (m.userData.bulge || 0) : m.userData.work ? 'w' : '') + (m.userData.pull ? 'p' : '');
   return m;
 }
 // Some organ models have holes punched in them (the stomach had one in its front wall). Close every small
@@ -506,7 +509,7 @@ function apply() {
     m.clippingPlanes = cutting ? [cutPlane] : null;
   }
   // while the skin is solid nothing underneath can be seen, so don't draw it
-  const fem = state.sex === 'f', skinSys = fem ? 'fskin' : 'skin';
+  const fem = state.sex === 'f', skinSys = 'skin';
   let skinSolid = op[0] > 0.999 && SYS[skinSys].on && loaded[skinSys] === true && !cutting && !(state.sel && (state.xray || state.isolate));
   if (skinSolid) for (const p of bySystem[skinSys]) if (p.hidden) { skinSolid = false; break; }
   for (const p of parts.values()) {
@@ -515,7 +518,7 @@ function apply() {
     const onRoute = !!state.route && state.route.ids.has(p.id);
     const ak = att ? (att.o.has(p) ? 'o' : att.e.has(p) ? 'e' : null) : null;
     let vis = SYS[p.sys].on && !p.hidden && op[p.layer] > 0.02;
-    if (fem ? p.maleOnly || p.sys === 'skin' : p.sys === 'female' || p.sys === 'fskin') vis = false;
+    if (fem ? p.maleOnly : p.sys === 'female') vis = false;
     if (skinSolid && p.layer > 0 && !p.surface) vis = false;
     if ((xr || att) && p.layer === LAST && p.sys !== 'skeleton') vis = false;
     if (flowOn && (p.layer === LAST ? p.sys !== 'skeleton' : p.layer > 0 && p.sys !== 'cardio')) vis = false;
@@ -579,6 +582,7 @@ async function loadSystemNow(key) {
   });
   root.add(gltf.scene);
   loaded[key] = true;
+  if (state.sex === 'f' && key !== 'female') for (const p of bySystem[key]) for (const m of p.meshes) shapeMesh(m, p, true);
   if (unknown) console.warn(key, 'meshes without a part record:', unknown);
 }
 
@@ -917,7 +921,7 @@ function renderChips() {
 }
 function femaleGroups() {
   if (!OG.length || loaded.female !== true || OG.some(g => g.female)) return;
-  for (const [label, test] of [['Womb, ovaries and tubes', p => !p.tags.includes('Breast')], ['Breasts', p => p.tags.includes('Breast')]]) {
+  for (const [label, test] of [['Womb, ovaries and tubes', p => !p.tags.includes('Breast') && p.name !== 'Breast'], ['Breasts', p => p.tags.includes('Breast') || p.name === 'Breast']]) {
     const list = bySystem.female.filter(p => p.meshes.length && test(p));
     if (!list.length) continue;
     const g = { label, parts: list, out: false, slot: -1, off: new THREE.Vector3(), box: new THREE.Box3(), female: true };
@@ -926,17 +930,106 @@ function femaleGroups() {
     OG.push(g);
   }
 }
+// ---- the female body: every layer of the same body is reshaped together, so skin, muscle and bone still fit
+const FK = 0.93;                                   // overall size
+const SX = [[0, 1], [0.5, 1], [0.7, 1.05], [0.86, 1.09], [0.93, 1.07], [1.0, 0.96], [1.06, 0.9], [1.15, 0.92], [1.25, 0.91], [1.4, 0.895], [1.47, 0.94], [1.52, 0.95], [1.75, 0.96]];   // width by height
+const SZ = [[0, 1], [0.5, 1], [0.7, 1.03], [0.86, 1.05], [0.95, 1.0], [1.06, 0.92], [1.25, 0.93], [1.4, 0.94], [1.5, 0.96], [1.75, 0.97]];                                            // depth by height
+const AB = [[0, 0.21], [1.0, 0.21], [1.06, 0.178], [1.2, 0.178], [1.3, 0.21], [1.75, 0.21]];                                                                                          // where the arm starts
+const tab = (t, y) => { if (y <= t[0][0]) return t[0][1]; for (let i = 1; i < t.length; i++) if (y <= t[i][0]) { const a = t[i - 1], b = t[i]; return a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]); } return t[t.length - 1][1]; };
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const FS = { hairY: 1.66, w: 1 };
+const rimR = v => Math.hypot(v.x / 0.04, (v.y - 0.82) / (v.y > 0.82 ? 0.06 : 0.04), (v.z - 0.02) / (v.z > 0.02 ? 0.062 : 0.06));
+const GC = { y: 0.832, z: 0.004 }, groinR = v => Math.hypot(v.x / 0.03, (v.y - GC.y) / (v.y > GC.y ? 0.04 : 0.03), (v.z - GC.z) / 0.05);
+function femShape(v, kind) {
+  if (kind === 2 && v.y < FS.hairY) {               // longer hair: the back and sides hang down to the shoulders
+    const w = ss(0.045, -0.02, v.z), y0 = v.y;
+    v.y = y0 - (FS.hairY - y0) * 1.7 * w; v.z -= 0.012 * w * ss(FS.hairY, FS.hairY - 0.08, y0);
+  }
+  if (kind === 3) {                                 // the groin: whatever sticks out is drawn back onto one smooth rounded surface
+    const r = groinR(v);
+    if (r > 1) { const k = 1 + ((1 + (r - 1) * 0.02) / r - 1) * FS.w; v.x *= k; v.y = GC.y + (v.y - GC.y) * k; v.z = GC.z + (v.z - GC.z) * k; }
+  }
+  const y = v.y, ax = Math.abs(v.x), sg = v.x < 0 ? -1 : 1;
+  const sx = tab(SX, y), sz = tab(SZ, y), a = tab(AB, y), lo = a - 0.022 - 0.05 * ss(1.2, 1.28, y);
+  const wa = ss(lo, a, ax) * (1 - ss(1.42, 1.47, y));               // 1 on the arm, 0 on the trunk, legs and head
+  let x = ax * sx * (1 - wa) + (ax - 0.024) * wa, z = v.z * (sz * (1 - wa) + 0.95 * wa), yy = v.y;
+  if (kind === 1 && v.z > 0) {                      // breasts, on the skin only
+    const dx = (x - 0.077) / 0.068, dy = (y - 1.287) / (y > 1.287 ? 0.105 : 0.062), g = Math.exp(-1.5 * (dx * dx + dy * dy)) * ss(0, 0.06, v.z);
+    z += 0.058 * g; yy -= 0.012 * g;
+  }
+  v.set(sg * x * FK, yy * FK, z * FK);
+  return v;
+}
+const geoOwner = new Map(), _sv = new THREE.Vector3(), _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sn = new THREE.Vector3(), _sM = new THREE.Matrix4(), _sMi = new THREE.Matrix4(), _s3 = new THREE.Matrix3(), _s3t = new THREE.Matrix3();
+// how far each point of a skin patch is from the patch's outer rim (0 on the rim, 1 well inside), so a patch can be
+// reshaped without tearing away from the skin around it
+function rimWeights(g, M) {
+  if (g.userData.rw) return g.userData.rw;
+  const pos = g.userData.p0, idx = g.index, n = pos.count, W = new Float32Array(n).fill(1);
+  if (idx) {
+    const wid = new Map(), vid = new Int32Array(n), E = new Map(), v = new THREE.Vector3();
+    for (let i = 0; i < n; i++) { const k = Math.round(pos.getX(i) * 2e4) + ',' + Math.round(pos.getY(i) * 2e4) + ',' + Math.round(pos.getZ(i) * 2e4); let w = wid.get(k); if (w === undefined) { w = wid.size; wid.set(k, w); } vid[i] = w; }
+    for (let t = 0; t < idx.count; t += 3) for (let j = 0; j < 3; j++) { const a = idx.getX(t + j), b = idx.getX(t + (j + 1) % 3), x = vid[a], y = vid[b]; if (x === y) continue; const k = x < y ? x + '_' + y : y + '_' + x, e = E.get(k); if (e) e.n++; else E.set(k, { n: 1, a, b }); }
+    const rim = [];
+    for (const e of E.values()) if (e.n === 1) for (const i of [e.a, e.b]) { v.fromBufferAttribute(pos, i).applyMatrix4(M); if (Math.abs(v.x) > 0.004 && rimR(v) < 1.4) rim.push(v.x, v.y, v.z); }   // the midline is a seam, and edges far out belong to what is being smoothed away
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(M); let d = 1e9;
+      for (let k = 0; k < rim.length; k += 3) { const q = (rim[k] - v.x) ** 2 + (rim[k + 1] - v.y) ** 2 + (rim[k + 2] - v.z) ** 2; if (q < d) d = q; }
+      W[i] = ss(0, 0.014, Math.sqrt(d));
+    }
+  }
+  return (g.userData.rw = W);
+}
+function shapeMesh(mesh, p, fem) {
+  let g = mesh.geometry;
+  const owner = geoOwner.get(g);
+  if (owner && owner !== mesh) { const ud = g.userData; g = mesh.geometry = g.clone(); g.userData = { holes: ud.holes, p0: ud.p0, n0: ud.n0 }; }   // rim weights are per mesh, so not copied   // two meshes shared this shape
+  geoOwner.set(g, mesh);
+  if (!g.userData.p0) { g.userData.p0 = g.attributes.position; g.userData.n0 = g.attributes.normal; }
+  if (!fem) { g.setAttribute('position', g.userData.p0); if (g.userData.n0) g.setAttribute('normal', g.userData.n0); }
+  else {
+    const src = g.userData.p0, n = src.count, arr = new Float32Array(n * 3);
+    const M = mesh.userData.m0 ? _sM.multiplyMatrices(mesh.userData.pw, mesh.userData.m0) : _sM.copy(mesh.matrixWorld); _sMi.copy(M).invert();
+    const kind = p.sys === 'skin' ? (/^Hairs of head/.test(p.name) ? 2 : /Urogenital/.test(p.name) ? 3 : 1) : 0;
+    const nsrc = kind ? g.userData.n0 : null, narr = nsrc ? new Float32Array(n * 3) : null, e = 0.0015;
+    if (narr) { _s3.getNormalMatrix(M); _s3t.setFromMatrix4(M).transpose(); }
+    const rw = kind === 3 ? rimWeights(g, M) : null;
+    for (let i = 0; i < n; i++) {
+      _sv.fromBufferAttribute(src, i).applyMatrix4(M); FS.w = rw ? rw[i] : 1;
+      if (narr) {                                   // carry the surface direction through the reshaping, so light falls right on the new curves
+        _sn.fromBufferAttribute(nsrc, i).applyMatrix3(_s3).normalize();
+        _sa.set(Math.abs(_sn.x) < 0.8 ? 1 : 0, Math.abs(_sn.x) < 0.8 ? 0 : 1, 0).cross(_sn).normalize(); _sb.crossVectors(_sn, _sa);
+        _sa.multiplyScalar(e).add(_sv); _sb.multiplyScalar(e).add(_sv);
+        femShape(_sa, kind); femShape(_sb, kind);
+      }
+      femShape(_sv, kind);
+      if (narr) { _sa.sub(_sv); _sb.sub(_sv); _sn.crossVectors(_sa, _sb); if (_sn.lengthSq() < 1e-16) _sn.fromBufferAttribute(nsrc, i); else _sn.applyMatrix3(_s3t).normalize(); narr[i * 3] = _sn.x; narr[i * 3 + 1] = _sn.y; narr[i * 3 + 2] = _sn.z; }
+      _sv.applyMatrix4(_sMi); arr[i * 3] = _sv.x; arr[i * 3 + 1] = _sv.y; arr[i * 3 + 2] = _sv.z;
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    if (narr) g.setAttribute('normal', new THREE.BufferAttribute(narr, 3));
+  }
+  g.computeBoundingBox(); g.computeBoundingSphere();
+}
+function shapeAll(fem) {
+  for (const p of parts.values()) { for (const m of p.meshes) shapeMesh(m, p, fem); delete p._mc; }
+  flow.reshape(fem ? v => femShape(v, 0) : null);
+  exReady = false;
+  for (const g of OG) { g.box.makeEmpty(); for (const p of g.parts) g.box.union(partBox(p)); g.c = g.box.getCenter(new THREE.Vector3()); }
+  shadowDirty(); invalidate();
+}
 async function setSex(sex) {
-  if (sex === 'f') { await loadSystem('female'); await loadSystem('fskin'); SYS.female.on = SYS.fskin.on = true; }
+  if (sex === state.sex) return;
+  exitMove(); exitInspect(); select(null);
+  if (state.flow) await setFlow(false);
+  setExplode(0); $('exRange').value = 0; setBoneExplode(0); $('boneRange').value = 0; organsBack();
+  if (sex === 'f') { await loadSystem('female'); SYS.female.on = true; }
   state.sex = sex;
-  $('bSex').textContent = sex === 'f' ? 'Female body' : 'Male body';
-  $('bSex').classList.toggle('on', sex === 'f');
-  for (const g of [...outG]) if (sex === 'f' ? g.male : g.female) lift(g, false, false);
-  const sp = state.sel;
-  if (sp && (sex === 'f' ? sp.maleOnly || sp.sys === 'skin' : sp.sys === 'female' || sp.sys === 'fskin')) select(null);
+  shapeAll(sex === 'f');
+  $('bSex').textContent = sex === 'f' ? 'Switch to male body' : 'Switch to female body';
   femaleGroups();
   if (OG.length) { renderChips(); organStatus(); }
-  apply();
+  apply(); homeView();
 }
 // display spots beside the body: two sides, four rows, as many columns as needed
 function slotPos(i) {
@@ -1085,6 +1178,7 @@ const WORKS = [
   [/large intestine|colon|rectum/i, { mode: 3, amp: 0.005, per: 4.5, ax: [0.3, -0.95, 0], len: 0.35, say: 'Slow waves move what is left along while water is drawn back into the body.' }],
   [/gullet|oesophagus/i, { mode: 3, amp: 0.003, per: 2.2, ax: [0, -1, 0], len: 0.5, say: 'A wave of squeezing carries each swallow down to the stomach, even if you are upside down.' }],
   [/bladder/i, { mode: 2, amp: 0.1, per: 6, ax: [0, 1, 0], say: 'The bladder stretches as it fills with urine from the kidneys, then its muscle wall squeezes to empty it. Shown much faster here.' }],
+  [/womb|uterus|ovar|uterine tube/i, { mode: 3, amp: 0.0012, per: 3.5, ax: [0, -1, 0], len: 0.8, say: 'Each month an ovary releases an egg. Tiny waves in the tube carry it toward the womb, whose lining has thickened to receive it. If no pregnancy starts, the lining is shed and the cycle begins again. The womb wall is muscle, and in labour it squeezes in strong waves like these.' }],
   [/kidney|ureter/i, { mode: 3, amp: 0.0012, per: 2.4, ax: [0, -1, 0], len: 0.6, say: 'The kidney filters blood all the time. Small waves in the ureter milk the urine down to the bladder.' }],
 ];
 const workFor = u => { const n = u.g.label + ' ' + u.parts[0].name; const w = WORKS.find(([re]) => re.test(u.g.label) || re.test(u.parts[0].name)); return w ? w[1] : null; };
@@ -1163,7 +1257,7 @@ const MOVES = {
     ago: /superior rectus|inferior oblique/i, ant: /inferior rectus|superior oblique/i },
 };
 const EYE_PARTS = /^(Sclera|Cornea|Iris|Lens|Retina|Vitreous body|Anterior segment of eyeball|Posterior segment of eyeball|Anterior chamber of eyeball|Optic nerve \(II\)|(Lateral|Medial|Superior|Inferior) rectus muscle|(Superior|Inferior) oblique muscle|Trochlea of superior oblique muscle)$/;
-const ROLE_COL = { work: 0xff3a22, rest: 0x2f7dff, lig: 0xffc93a };
+const ROLE_COL = { work: new THREE.Color(0xe32a1c), rest: new THREE.Color(0x3d78e6), lig: new THREE.Color(0xf2c230) }, DULL = new THREE.Color(0x77696a);
 function endOf(id, top, frac = 0.05) {       // centre of one end of a long bone
   const part = parts.get(id), v = new THREE.Vector3(), pts = [];
   for (const m of part.meshes) { const pos = m.geometry.attributes.position; for (let i = 0; i < pos.count; i += 3) pts.push(v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).clone()); }
@@ -1178,9 +1272,9 @@ function moveMat(p, base) {
   if (!m) {
     m = base.clone(); m.transparent = false; m.opacity = 1; m.depthWrite = true;
     m.userData.bend = bent; m.userData.bone = p.sys === 'skeleton'; m.userData.bulge = role === 'ago' ? 1 : role === 'ant' ? -0.4 : 0;
-    if (!role && p.sys === 'muscles') m.color.multiplyScalar(mv.eye ? 0.6 : 0.5);        // muscles not involved step back
+    if (!role && p.sys === 'muscles') m.color.lerp(DULL, 0.6).multiplyScalar(0.8);        // muscles not involved step back
     if (mv.eye && p.sys === 'skeleton') { m.transparent = true; m.opacity = 0.16; m.depthWrite = false; }
-    if (role) { m.emissive = new THREE.Color(0); m.emissiveIntensity = 0.75; m.userData.role = role; }
+    if (role) { m.userData.role = role; m.userData.c0 = m.color.clone(); if (role !== 'lig') m.userData.pull = { value: 0 }; }
     fibreize(m); mv.mats.set(k, m);
   }
   return m;
@@ -1208,7 +1302,7 @@ function startMove(key) {
     if (k === 'muscles' && inLimb && !/bursa|sheath/i.test(p.name)) { const role = d0.ago.test(p.name) ? 'ago' : d0.ant.test(p.name) ? 'ant' : ''; if (role) { mv.role.set(p, role); names[role].add(p.name); } }
     if (k === 'joints' && d0.lig.test(p.name) && p._mc.distanceTo(J) < 0.13) { mv.role.set(p, 'lig'); names.lig.add(p.name); }
   }
-  mv.names = names; state.move = mv;
+  mv.names = names; state.move = mv; document.body.classList.add('moving');
   if (state.peel < 2 || state.peel > 3) setPeel(2);
   moveUI(key);
   document.querySelectorAll('#mvJoints button').forEach(b => b.classList.toggle('on', b.dataset.k === key));
@@ -1238,7 +1332,7 @@ function startEye(key, d0, mv) {
   }
   BEND.uJ.value.copy(J); BEND.uDir.value.copy(fwd); BEND.uRad.value = R * 1.12; BEND.uBulge.value = 0;
   BEND.uAxis.value.copy(d0.eye === 'h' ? new THREE.Vector3(0, Math.sign(J.x) || 1, 0) : new THREE.Vector3(-1, 0, 0));
-  mv.names = names; state.move = mv;
+  mv.names = names; state.move = mv; document.body.classList.add('moving');
   moveUI(key);
   flyTo(J.clone().addScaledVector(fwd, -R * 0.9), d0.cam * (camera.aspect < 1 ? 1.5 : 1), new THREE.Vector3(Math.sign(J.x) * 1.0, 0.45, 0.5), 900);
   setMoveT(0.5); layoutChanged(); apply();
@@ -1247,11 +1341,16 @@ function setMoveT(t, fromPlay) {
   const mv = state.move; if (!mv) return;
   if (Math.abs(t - mv.t) > 1e-4) mv.dir = t > mv.t ? 1 : -1;
   mv.t = t;
-  BEND.uAng.value = mv.eye ? (t * 2 - 1) * mv.d.max : t * mv.d.max; BEND.uBulge.value = mv.eye ? 0.0006 : 0.007 * t;
+  BEND.uAng.value = mv.eye ? (t * 2 - 1) * mv.d.max : t * mv.d.max; BEND.uBulge.value = mv.eye ? 0.0006 : 0.012 * t;
   $('mvAng').value = Math.round(t * 100);
   // whoever is shortening is doing the work (red); the opposite group is letting go (blue)
-  for (const m of mv.mats.values()) { const r = m.userData.role; if (r) m.emissive.setHex(r === 'lig' ? ROLE_COL.lig : (r === 'ago') === (mv.dir > 0) ? ROLE_COL.work : ROLE_COL.rest); }
-  const short = x => x.replace(/ \(.*\)$/, '').replace(/ muscle$/, '').replace(/^(\w)/, c => c.toLowerCase());
+  for (const m of mv.mats.values()) {
+    const r = m.userData.role; if (!r) continue;
+    const working = (r === 'ago') === (mv.dir > 0);
+    m.color.copy(m.userData.c0).lerp(r === 'lig' ? ROLE_COL.lig : working ? ROLE_COL.work : ROLE_COL.rest, r === 'lig' ? 0.8 : working ? 0.55 : 0.75);
+    if (m.userData.pull) m.userData.pull.value = working ? 1.5 : -0.5;      // bands run toward the middle of a pulling muscle, and drift outward on one letting go
+  }
+  const short = x => x.replace(/ \(.*\)$/, '').replace(/ muscle$/, '').replace(/^(long|short|medial|lateral|anterior|posterior|superficial|deep) (head|part|belly) of /i, '').replace(/^(\w)/, c => c.toLowerCase());
   const list = set => { const a = [...new Set([...set].map(short))]; return a.length ? a.slice(0, 3).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '') : 'none'; }, fwd = mv.dir > 0, n = mv.names;
   $('mvTitle').textContent = fwd ? mv.d.bend : mv.d.back;
   $('mvWork').textContent = list(fwd ? n.ago : n.ant); $('mvRest').textContent = list(fwd ? n.ant : n.ago);
@@ -1260,7 +1359,7 @@ function setMoveT(t, fromPlay) {
 }
 function exitMove() {
   if (!state.move) return;
-  state.move = null; BEND.uAng.value = 0; BEND.uBulge.value = 0; BEND.uRad.value = 0;
+  state.move = null; document.body.classList.remove('moving'); BEND.uAng.value = 0; BEND.uBulge.value = 0; BEND.uRad.value = 0;
   $('mvlab').classList.add('hidden'); layoutChanged(); apply();
 }
 
@@ -1364,6 +1463,11 @@ function buildUI() {
   $('oNext').addEventListener('click', () => { const g = groups().find(x => !x.out); if (g) lift(g, true); });
   $('oBack').addEventListener('click', () => { const out = OG.filter(x => x.out); if (out.length) lift(out.reduce((a, b) => (b.slot > a.slot ? b : a)), false); });
   $('oAll').addEventListener('click', () => { organsBack(); homeView(true); });
+  const menu = on => { document.body.classList.toggle('menu', on); $('tab').setAttribute('aria-expanded', String(on)); };
+  $('tab').addEventListener('click', () => menu(true));
+  $('tabClose').addEventListener('click', () => menu(false));
+  $('modes').addEventListener('click', e => { if (e.target.closest('button')) menu(false); });
+  canvas.addEventListener('pointerdown', () => menu(false));
   $('bMove').addEventListener('click', () => {
     if (state.move) { exitMove(); return; }
     for (const k of ['cut', 'mlab', 'olab', 'blab', 'systems', 'search', 'sheet']) $(k).classList.add('hidden');
@@ -1447,7 +1551,7 @@ function refreshSheetButtons() {
 }
 
 // hooks for automated checks
-window.__app = { holeStats, setWork, WORK, startMove, setMoveT, exitMove, BEND, inspect, removeUnit, exitInspect, setCutT, THREE, openPlane, setSex, soloOf, setBoneExplode, OG, lift, initOrgans, setBones, flow, setFlow, trace, setExplode, bySystem, micro, goDeeper, kindFor, state, parts, SYS, setPeel, setCut, select, reveal, focus, homeView, apply, pick, camera, controls, renderer, loaded,
+window.__app = { FS, shapeAll, holeStats, setWork, WORK, startMove, setMoveT, exitMove, BEND, inspect, removeUnit, exitInspect, setCutT, THREE, openPlane, setSex, soloOf, setBoneExplode, OG, lift, initOrgans, setBones, flow, setFlow, trace, setExplode, bySystem, micro, goDeeper, kindFor, state, parts, SYS, setPeel, setCut, select, reveal, focus, homeView, apply, pick, camera, controls, renderer, loaded,
   stats: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, parts: parts.size }) };
 
 const start = d => boot(d || {}).catch(e => { console.error(e); setLoad('Could not load: ' + e.message, 0); });

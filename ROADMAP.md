@@ -13,7 +13,16 @@ Fred's breakdown (26 Dec 2026), in his order. Polish first; the phone app comes 
 - Muscle graphics: long muscles turn pearly where they taper into tendon.
 - Layer slider can be hidden and pulled back up.
 
+- Female body rebuilt: the same detailed body reshaped on every layer (narrower shoulders and waist, wider hips,
+  smaller overall, breasts, longer hair), so skin, muscles and skeleton line up. Womb, ovaries and tubes have a
+  "Watch it work" view.
+- All features moved into a Menu tab on the side.
+- Movements: slim bar at the bottom; muscle fibres are clearly visible; pulling muscles turn red with bright bands
+  running toward the middle, muscles letting go turn blue.
+
 ## Next
+- Female: the face is still the male face, the groin is a simplified smooth shape, and the skeleton is a reshaped
+  male one rather than a true female one.
 - More movements: wrist, ankle, neck, spine, fingers, jaw; both sides; a movement that uses two joints (squat, curl).
 - Ligaments that tighten and slacken with the movement instead of only being highlighted.
 - Organs: blood moving through the heart chambers and valves opening; air moving in the lungs; food moving through the gut;

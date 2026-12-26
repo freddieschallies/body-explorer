@@ -35,6 +35,17 @@ export class Flow {
       const [kind, parent, lines] = raw[id];
       this.v[id] = { kind, parent, lines: lines.map(l => mkLine(Float32Array.from(l, c => c / 10000), kind)).filter(l => l.len > 0.002) };
     }
+    if (this.shape) this.reshape(this.shape);
+  }
+  // move every vessel line through a reshaping function (or back to the original with null)
+  reshape(fn) {
+    this.shape = fn; if (!this.v) return;
+    const v = new THREE.Vector3();
+    for (const id in this.v) this.v[id].lines = this.v[id].lines.map(l => {
+      const p0 = l.p0 || l.pts; let pts = p0;
+      if (fn) { pts = new Float32Array(p0.length); for (let i = 0; i < p0.length; i += 3) { fn(v.set(p0[i], p0[i + 1], p0[i + 2])); pts[i] = v.x; pts[i + 1] = v.y; pts[i + 2] = v.z; } }
+      const nl = mkLine(pts, l.kind); nl.p0 = p0; return nl;
+    });
   }
   // put particles on a set of lines. density = particles per metre
   seed(lines, density, size) {

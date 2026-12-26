@@ -199,3 +199,29 @@ body.peelmin #sheet, body.peelmin #cut, body.peelmin #mlab, body.peelmin #olab, 
 #mvPlay { min-width: 74px; }
 #iWorkText { color: #cfd8e6; font-size: 13px; margin-top: 8px; }
 #insp { max-height: 52vh; overflow-y: auto; }
+
+/* everything lives in a menu that slides in from the side */
+#tab { position: fixed; right: 0; top: 34%; z-index: 30; writing-mode: vertical-rl; padding: 16px 9px; border-radius: 12px 0 0 12px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; letter-spacing: 0.04em; border: 0; }
+#modes { top: 0; bottom: 0; right: 0; left: auto; width: min(250px, 72vw); flex-direction: column; flex-wrap: nowrap; gap: 8px; padding: calc(12px + var(--safe-t)) 12px calc(12px + var(--safe-b)); background: rgba(9,15,27,0.97); border-left: 1px solid rgba(255,255,255,0.1); transform: translateX(105%); transition: transform 0.22s ease; pointer-events: auto; z-index: 40; overflow-y: auto; }
+body.menu #modes { transform: none; }
+body.menu #tab { display: none; }
+#modes button:not(.x) { font-size: 15px; padding: 12px 14px; border-radius: 12px; text-align: left; background: rgba(255,255,255,0.06); }
+#modes .ph { display: flex; justify-content: space-between; align-items: center; font-weight: 700; margin-bottom: 2px; }
+#modes .sep { height: 1px; background: rgba(255,255,255,0.12); margin: 4px 0; }
+#bBack { position: fixed; top: calc(50px + var(--safe-t)); left: 10px; z-index: 20; font-size: 13px; padding: 6px 12px; border-radius: 999px; background: var(--accent); }
+#hint { top: calc(54px + var(--safe-t)); }
+body.micro #tab, body.micro #bBack { display: none !important; }
+@media (prefers-reduced-motion: reduce) { #modes { transition: none; } }
+/* movements: a slim bar at the bottom, and the layer slider steps aside */
+body.moving #peel { display: none; }
+#mvlab, body.peelmin #mvlab { left: 8px; right: 8px; bottom: calc(8px + var(--safe-b)); padding: 8px 10px; }
+#mvTop { display: flex; gap: 6px; align-items: center; }
+#mvJoints { display: flex; grid-template-columns: none; gap: 6px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+#mvJoints button { white-space: nowrap; padding: 6px 11px; border-radius: 999px; font-size: 13px; flex: none; }
+#mvRow { margin-top: 6px; }
+#mvPlay { min-width: 64px; padding: 6px 10px; }
+#mvInfo { font-size: 12px; line-height: 1.4; color: #cfd8e6; margin-top: 4px; }
+#mvTitle { display: inline; margin: 0 6px 0 0; font-size: 12.5px; color: #fff; }
+.mvr { display: inline; margin: 0 8px 0 0; font-size: 12px; }
+.mvr i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; }
+@media (min-width: 800px) { #mvlab, body.peelmin #mvlab { left: 16px; right: auto; width: 440px; bottom: 16px; } }
