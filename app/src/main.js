@@ -599,7 +599,8 @@ async function boot(saved = {}) {
   const idx = await (await fetch('data/parts.json')).json();
   for (const s of SYSTEMS) {
     bySystem[s.key] = [];
-    for (const [id, name, side, tags, defSys, base, matName] of idx[s.key] || []) {
+    for (const [id, name0, side, tags, defSys, base, matName] of idx[s.key] || []) {
+      const name = PLAIN_NAME[name0] || name0;
       const p = { id, name, side, tags, defSys, base, maleOnly: MALE_ONLY.test(name), act: s.key === 'muscles' ? ACTIONS[matName] || null : null, sys: s.key, layer: layerOf(s.key, tags), meshes: [], hidden: false,
         surface: s.key === 'nervous' && /^(Sclera|Iris|Cornea|Lens)\b/.test(name), glass: /^Cornea\b/.test(name) };
       parts.set(id, p);
@@ -915,12 +916,15 @@ function setExplode(k) {
 
 // ---------------------------------------------------------------- organ lab: lift organs out one at a time
 // in the order you would meet them working from the front of the body to the back
+// everyday names for parts the source data only lists under their formal name
+const PLAIN_NAME = { 'Vermiform appendix': 'Appendix (vermiform appendix)', 'Meso-appendix': 'Fold that holds the appendix (meso-appendix)', 'Sigmoid colon': 'Sigmoid colon and rectum' };
 const ORGAN_GROUPS = [
   ['Fatty apron (omentum)', 'organs', /omentum/i],
   ['Liver and gallbladder', 'organs', /liver|gallbladder|^bile duct/i],
   ['Stomach', 'organs', /^stomach/i],
   ['Small intestine', 'organs', /duodenum|jejunum|ileum/i],
-  ['Large intestine', 'organs', /colon$|appendix|taenia|mesocolon|rectum/i],
+  ['Appendix', 'organs', /appendix/i],
+  ['Large intestine', 'organs', /colon$|colon and|taenia|mesocolon|rectum/i],
   ['Pancreas', 'organs', /pancrea/i],
   ['Spleen', 'lymph', /^spleen/i],
   ['Kidneys and ureters', 'organs', /^kidney|renal pelvis|suprarenal|^ureter/i],
@@ -1740,7 +1744,7 @@ function refreshSheetButtons() {
 }
 
 // hooks for automated checks
-window.__app = { setRm, removeUnit, undoRemove, pick, FS, shapeAll, holeStats, setWork, WORK, startMove, setMoveT, exitMove, BEND, inspect, removeUnit, exitInspect, setCutT, THREE, openPlane, setSex, soloOf, setBoneExplode, OG, lift, initOrgans, setBones, flow, setFlow, trace, setExplode, bySystem, micro, goDeeper, kindFor, state, parts, SYS, setPeel, setCut, select, reveal, focus, homeView, apply, pick, camera, controls, renderer, loaded,
+window.__app = { reveal, setRm, removeUnit, undoRemove, pick, FS, shapeAll, holeStats, setWork, WORK, startMove, setMoveT, exitMove, BEND, inspect, removeUnit, exitInspect, setCutT, THREE, openPlane, setSex, soloOf, setBoneExplode, OG, lift, initOrgans, setBones, flow, setFlow, trace, setExplode, bySystem, micro, goDeeper, kindFor, state, parts, SYS, setPeel, setCut, select, reveal, focus, homeView, apply, pick, camera, controls, renderer, loaded,
   stats: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, parts: parts.size }) };
 
 const start = d => boot(d || {}).catch(e => { console.error(e); setLoad('Could not load: ' + e.message, 0); });

@@ -264,3 +264,6 @@ body:has(:is(#cut, #mlab, #olab, #blab, #insp):not(.hidden)) #peel { display: no
 #pActions button { flex: 1 1 28%; }
 #sheet.mini #pActions button { flex: 1 1 22%; font-size: 12px; padding: 8px 2px; }
 #mSay { font-size: 12px; padding: 6px 12px; border-radius: 999px; margin: 6px 0 2px; }
+
+/* the menu handle steps aside while Search or Systems is open */
+body:has(:is(#search, #systems):not(.hidden)) #tab { display: none; }
